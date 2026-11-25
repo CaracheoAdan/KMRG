@@ -29,8 +29,8 @@ jobs:
       - name: Typecheck Backend
         run: npx tsc --noEmit -p backend
 
-      - name: Typecheck Mobile App
-        run: cd mobile-app && npx tsc --noEmit
+      - name: Run Mobile Checks & Tests
+        run: npm --workspace=mobile-app test
 
       - name: Run Backend Tests
         run: npm --workspace=backend test

@@ -13,6 +13,10 @@ export const FONTS = {
   }),
 };
 
+/**
+ * @deprecated Usa `useTheme().colors` (`ThemePalette`) para soportar modo claro y oscuro dinámicamente.
+ * Se conserva únicamente por compatibilidad temporal con vistas legadas.
+ */
 export const COLORS = {
   background: '#f8fafc',
   surface: '#ffffff',
@@ -66,6 +70,24 @@ function mix(hexA: string, hexB: string, t: number): string {
   return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
+/**
+ * Calcula la luminancia relativa (WCAG 2.1) de un color hexadecimal `#RRGGBB`.
+ */
+export function getRelativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Devuelve `#0f172a` o `#ffffff` garantizando contraste legible sobre `bgHex`.
+ */
+export function getContrastTextColor(bgHex: string): '#0f172a' | '#ffffff' {
+  return getRelativeLuminance(bgHex) > 0.52 ? '#0f172a' : '#ffffff';
+}
+
 export interface ThemePalette {
   primary: string;
   primaryLight: string;
@@ -94,21 +116,21 @@ export function buildPalette(primary: string, isDark: boolean): ThemePalette {
   const dark = isDark;
   return {
     primary,
-    primaryLight: dark ? mix('#111111', primary, 0.28) : mix('#ffffff', primary, 0.12),
-    primaryDark: mix(primary, '#000000', 0.25),
-    primaryOn: '#ffffff',
-    background: dark ? mix('#0b0b0f', primary, 0.06) : mix('#fffaf7', primary, 0.04),
-    surface: dark ? mix('#16161c', primary, 0.07) : '#ffffff',
-    surfaceAlt: dark ? mix('#1f1f27', primary, 0.1) : mix('#ffffff', primary, 0.06),
-    paper: dark ? mix('#23201d', primary, 0.08) : '#fffdf6',
-    border: dark ? mix('#2a2a33', primary, 0.12) : mix('#ffffff', primary, 0.14),
-    text: dark ? '#f5f3f0' : mix('#1c1917', primary, 0.12),
-    textSecondary: dark ? '#c9c4be' : '#57534e',
-    textMuted: dark ? '#8b867f' : '#8d867f',
+    primaryLight: dark ? mix('#14111b', primary, 0.3) : mix('#ffffff', primary, 0.13),
+    primaryDark: mix(primary, '#000000', 0.28),
+    primaryOn: getContrastTextColor(primary),
+    background: dark ? mix('#0c0a12', primary, 0.07) : mix('#faf6f2', primary, 0.05),
+    surface: dark ? mix('#171420', primary, 0.08) : '#ffffff',
+    surfaceAlt: dark ? mix('#221d2d', primary, 0.11) : mix('#f5efe9', primary, 0.06),
+    paper: dark ? mix('#231e1b', primary, 0.09) : '#fffcf4',
+    border: dark ? mix('#2e283a', primary, 0.18) : mix('#e6ddd5', primary, 0.16),
+    text: dark ? '#faf8f5' : mix('#181312', primary, 0.1),
+    textSecondary: dark ? '#ccc6be' : '#574f4a',
+    textMuted: dark ? '#8e8780' : '#8d837c',
     danger: dark ? '#fb7185' : '#e11d48',
     warning: dark ? '#fbbf24' : '#d97706',
     success: dark ? '#34d399' : '#059669',
-    shadow: dark ? '#000000' : mix('#1c1917', primary, 0.4),
+    shadow: dark ? '#000000' : mix('#1c1412', primary, 0.38),
     isDark: dark,
   };
 }
@@ -137,6 +159,9 @@ export const SHADOWS: Record<'sm' | 'md' | 'lg', ViewStyle> = {
   },
 };
 
+/**
+ * @deprecated Usa `TYPE_SCALE` combinado con `useTheme().colors` para respetar modo oscuro y escala fija.
+ */
 export const TYPOGRAPHY: Record<string, TextStyle> = {
   brandTitle: {
     fontSize: 20,

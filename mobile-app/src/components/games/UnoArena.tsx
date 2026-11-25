@@ -17,6 +17,7 @@ import { triggerGameHaptic } from '../../theme/gamesTheme';
 import { canPlayUnoCard, getPlayableUnoCards, UNO_TARGET_SCORE } from './uno/unoLogic';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfile } from '../../contexts/ProfileContext';
+import { useTheme } from '../../contexts/ThemeContext';
 
 export interface UnoArenaProps {
   myHand: UnoCard[];
@@ -222,6 +223,7 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { getDisplayName, getAvatarUri } = useProfile();
+  const { colors, isDark } = useTheme();
   const partnerProfile: UserProfile =
     /karl/i.test(partnerName) || partnerName === getDisplayName('Karla') ? 'Karla' : 'Javier';
   const partnerDisplayName = getDisplayName(partnerProfile);
@@ -332,20 +334,31 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
   const currentColorHex = COLOR_MAP[currentColor];
 
   return (
-    <View style={styles.mainContainer}>
-      {/* 1. SECCIÓN RIVAL (Arriba: sin texto de cartas duplicado) */}
+    <View style={[styles.mainContainer, { backgroundColor: colors.background }]}>
       {/* 1. SECCIÓN RIVAL + BARRA DE CARRERA A LA META */}
-      <View style={styles.topHeaderGroup}>
+      <View
+        style={[
+          styles.topHeaderGroup,
+          { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+        ]}
+      >
         <View style={styles.rivalBar}>
           <View style={styles.rivalProfile}>
-            <View style={[styles.avatarCircle, { backgroundColor: '#e2e8f0' }]}>
+            <View
+              style={[
+                styles.avatarCircle,
+                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+              ]}
+            >
               {partnerAvatarUri ? (
                 <Image source={{ uri: partnerAvatarUri }} style={styles.avatarImg} />
               ) : (
-                <Text style={styles.avatarLetter}>{partnerDisplayName.charAt(0).toUpperCase()}</Text>
+                <Text style={[styles.avatarLetter, { color: colors.text }]}>
+                  {partnerDisplayName.charAt(0).toUpperCase()}
+                </Text>
               )}
             </View>
-            <Text style={styles.rivalName} numberOfLines={1}>
+            <Text style={[styles.rivalName, { color: colors.text }]} numberOfLines={1}>
               {partnerDisplayName}
             </Text>
           </View>
@@ -401,9 +414,9 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
 
         {/* Barra de Carrera a UNO_TARGET_SCORE */}
         <View style={styles.scoreRaceStrip}>
-          <Text style={styles.scoreRaceText}>Tú: {myScore}</Text>
+          <Text style={[styles.scoreRaceText, { color: colors.text }]}>Tú: {myScore}</Text>
           <View style={styles.scoreRaceTracks}>
-            <View style={styles.scoreRaceTrackBg}>
+            <View style={[styles.scoreRaceTrackBg, { backgroundColor: colors.surfaceAlt }]}>
               <View
                 style={[
                   styles.scoreRaceFillMe,
@@ -411,8 +424,8 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
                 ]}
               />
             </View>
-            <Text style={styles.scoreRaceMeta}>Meta {UNO_TARGET_SCORE}</Text>
-            <View style={styles.scoreRaceTrackBg}>
+            <Text style={[styles.scoreRaceMeta, { color: colors.textMuted }]}>Meta {UNO_TARGET_SCORE}</Text>
+            <View style={[styles.scoreRaceTrackBg, { backgroundColor: colors.surfaceAlt }]}>
               <View
                 style={[
                   styles.scoreRaceFillPartner,
@@ -421,7 +434,7 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
               />
             </View>
           </View>
-          <Text style={styles.scoreRaceText}>{partnerDisplayName}: {partnerScore}</Text>
+          <Text style={[styles.scoreRaceText, { color: colors.text }]}>{partnerDisplayName}: {partnerScore}</Text>
         </View>
       </View>
 
@@ -520,10 +533,20 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
       </View>
 
       {/* 4. DOCK INFERIOR: MANO DEL JUGADOR LOCAL */}
-      <View style={[styles.playerDock, { paddingBottom: Math.max(insets.bottom, 0) + 12 }]}>
+      <View
+        style={[
+          styles.playerDock,
+          {
+            paddingBottom: Math.max(insets.bottom, 0) + 12,
+            backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+          },
+        ]}
+      >
         <View style={styles.dockHeader}>
           <View style={styles.dockTitleWrap}>
-            <Text style={styles.dockTitle}>
+            <Text style={[styles.dockTitle, { color: colors.text }]}>
               Tus Cartas ({myHand.length})
             </Text>
             {(myScore > 0 || partnerScore > 0) && (
@@ -568,7 +591,7 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
               <TouchableOpacity
                 style={[
                   styles.dockActionBtn,
-                  { backgroundColor: canDraw ? '#6366f1' : '#cbd5e1' },
+                  { backgroundColor: canDraw ? '#6366f1' : isDark ? colors.surfaceAlt : '#cbd5e1' },
                 ]}
                 disabled={!canDraw}
                 onPress={() => {
@@ -591,7 +614,7 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
                   ? { backgroundColor: '#10b981' }
                   : canShoutUno
                   ? { backgroundColor: '#f59e0b' }
-                  : { backgroundColor: '#e2e8f0' },
+                  : { backgroundColor: isDark ? colors.surfaceAlt : '#e2e8f0' },
               ]}
               disabled={!canShoutUno || calledUnoSelf}
               onPress={() => {
@@ -662,9 +685,14 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
         onRequestClose={() => setPendingWildCard(null)}
       >
         <View style={styles.wildModalBackdrop}>
-          <View style={styles.wildModalCard}>
-            <Text style={styles.wildModalTitle}>🌈 ¡Elige el color a jugar!</Text>
-            <Text style={styles.wildModalSubtitle}>
+          <View
+            style={[
+              styles.wildModalCard,
+              { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.wildModalTitle, { color: colors.text }]}>🌈 ¡Elige el color a jugar!</Text>
+            <Text style={[styles.wildModalSubtitle, { color: colors.textMuted }]}>
               Selecciona el color que debe coincidir en la mesa:
             </Text>
 

@@ -11,17 +11,14 @@ import {
   Image,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, {
-  Path,
-  Rect,
-  Circle,
-  Line,
-  G,
-  Defs,
-  LinearGradient as SvgLinearGradient,
-  Stop,
-} from 'react-native-svg';
 import { Ionicons } from '../ui/Icon';
+import {
+  SHIP_CONFIG,
+  getShipIsHoriz,
+  computeShipDragPlacement,
+  NavalShipSprite,
+  OceanSonarOverlay,
+} from './battleship/NavalShipSprite';
 import {
   GamesState,
   BattleshipShip,
@@ -31,6 +28,7 @@ import { UserProfile } from '../../types';
 import { GAMES_THEME, triggerGameHaptic } from '../../theme/gamesTheme';
 import { GameButton } from './common/GameButton';
 import { useProfile } from '../../contexts/ProfileContext';
+import { useTheme } from '../../contexts/ThemeContext';
 
 interface Props {
   boardPx: number;
@@ -50,896 +48,6 @@ const { width: SCREEN_W } = Dimensions.get('window');
 
 const COLS_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const ROWS_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-
-const SHIP_CONFIG: Record<
-  string,
-  {
-    name: string;
-    size: number;
-    bg: string;
-    darkBg: string;
-    lightBg: string;
-    icon: string;
-    desc: string;
-  }
-> = {
-  carrier: {
-    name: 'Portaaviones',
-    size: 5,
-    bg: '#475569',
-    darkBg: '#1e293b',
-    lightBg: '#94a3b8',
-    icon: 'airplane',
-    desc: 'Cubierta angular con catapultas y cazas',
-  },
-  battleship: {
-    name: 'Acorazado',
-    size: 4,
-    bg: '#334155',
-    darkBg: '#0f172a',
-    lightBg: '#94a3b8',
-    icon: 'shield',
-    desc: 'Cubierta blindada con torretas triples',
-  },
-  cruiser: {
-    name: 'Crucero',
-    size: 3,
-    bg: '#0369a1',
-    darkBg: '#0c4a6e',
-    lightBg: '#38bdf8',
-    icon: 'boat',
-    desc: 'Lanzadores VLS y helipuerto de popa',
-  },
-  submarine: {
-    name: 'Submarino',
-    size: 3,
-    bg: '#115e59',
-    darkBg: '#042f2e',
-    lightBg: '#2dd4bf',
-    icon: 'locate',
-    desc: 'Casco sigiloso con hidroplanos y periscopio',
-  },
-  destroyer: {
-    name: 'Destructor',
-    size: 2,
-    bg: '#64748b',
-    darkBg: '#334155',
-    lightBg: '#cbd5e1',
-    icon: 'flame',
-    desc: 'Interceptor furtivo de proa afilada',
-  },
-};
-
-// ============================================================================
-// COMPONENTE VISUAL: SILUETA NAVAL REALISTA DESDE ARRIBA (react-native-svg)
-// ============================================================================
-const getShipIsHoriz = (ship: BattleshipShip): boolean =>
-  (ship.orientation ||
-    (ship.cells.length > 1 && ship.cells[1] - ship.cells[0] === 1 ? 'H' : 'V')) === 'H';
-
-const computeShipDragPlacement = (
-  ship: BattleshipShip,
-  allFleet: BattleshipShip[],
-  dR: number,
-  dC: number
-) => {
-  const isHoriz = getShipIsHoriz(ship);
-  const minR = Math.min(...ship.cells.map((c) => Math.floor(c / 10)));
-  const minC = Math.min(...ship.cells.map((c) => c % 10));
-  const maxR = isHoriz ? 9 : 10 - ship.size;
-  const maxC = isHoriz ? 10 - ship.size : 9;
-  const targetR = Math.max(0, Math.min(minR + dR, maxR));
-  const targetC = Math.max(0, Math.min(minC + dC, maxC));
-
-  const occupiedByOthers = new Set<number>();
-  for (const other of allFleet) {
-    if (other.id === ship.id) continue;
-    for (const c of other.cells) occupiedByOthers.add(c);
-  }
-
-  const tryCellsAt = (r: number, c: number): number[] | null => {
-    if (r < 0 || r > maxR || c < 0 || c > maxC) return null;
-    const candidate: number[] = [];
-    for (let i = 0; i < ship.size; i++) {
-      const nr = isHoriz ? r : r + i;
-      const nc = isHoriz ? c + i : c;
-      const idx = nr * 10 + nc;
-      if (occupiedByOthers.has(idx)) return null;
-      candidate.push(idx);
-    }
-    return candidate;
-  };
-
-  const rawCells: number[] = [];
-  for (let i = 0; i < ship.size; i++) {
-    const nr = isHoriz ? targetR : targetR + i;
-    const nc = isHoriz ? targetC + i : targetC;
-    rawCells.push(nr * 10 + nc);
-  }
-
-  return {
-    isHoriz,
-    targetR,
-    targetC,
-    rawCells,
-    directCells: tryCellsAt(targetR, targetC),
-    tryCellsAt,
-  };
-};
-
-interface NavalShipSpriteProps {
-  shipId: string;
-  size: number;
-  orientation: 'H' | 'V';
-  cellSize: number;
-  isSelected?: boolean;
-  isGhost?: boolean;
-  isValidGhost?: boolean;
-  isSunk?: boolean;
-  isMini?: boolean;
-  miniW?: number;
-  miniH?: number;
-}
-
-const NavalShipSprite = React.memo<NavalShipSpriteProps>(({
-  shipId,
-  size,
-  orientation,
-  cellSize,
-  isSelected = false,
-  isGhost = false,
-  isValidGhost = true,
-  isSunk = false,
-  isMini = false,
-  miniW,
-  miniH,
-}) => {
-  const meta = SHIP_CONFIG[shipId] || {
-    bg: '#475569',
-    darkBg: '#1e293b',
-    lightBg: '#94a3b8',
-  };
-
-  const W = isMini ? (miniW || size * 14) : size * cellSize;
-  const H = isMini ? (miniH || 14) : cellSize;
-  const isHoriz = orientation === 'H';
-
-  const svgWidth = isMini ? W : isHoriz ? W : H;
-  const svgHeight = isMini ? H : isHoriz ? H : W;
-
-  const gradId = `navalGrad_${shipId}_${isGhost ? (isValidGhost ? 'valid' : 'invalid') : isSunk ? 'sunk' : 'normal'}_${isMini ? 'mini' : 'board'}`;
-
-  const fillStart = isGhost
-    ? isValidGhost
-      ? 'rgba(34, 197, 94, 0.45)'
-      : 'rgba(239, 68, 68, 0.45)'
-    : isSunk
-    ? '#7f1d1d'
-    : meta.lightBg;
-
-  const fillMid = isGhost
-    ? isValidGhost
-      ? 'rgba(22, 163, 74, 0.55)'
-      : 'rgba(220, 38, 38, 0.55)'
-    : isSunk
-    ? '#450a0a'
-    : meta.bg;
-
-  const fillEnd = isGhost
-    ? isValidGhost
-      ? 'rgba(21, 128, 61, 0.65)'
-      : 'rgba(185, 28, 28, 0.65)'
-    : isSunk
-    ? '#1f0707'
-    : meta.darkBg;
-
-  const strokeColor = isGhost
-    ? isValidGhost
-      ? '#22c55e'
-      : '#ef4444'
-    : isSelected
-    ? '#facc15'
-    : isSunk
-    ? '#f87171'
-    : 'rgba(226, 232, 240, 0.78)';
-
-  const strokeWidth = isGhost ? 2 : isSelected ? 2.4 : isMini ? 0.75 : 1.15;
-
-  // Geometría proporcional compatible tanto en radar (cellSize 26-34) como en badges mini (miniH 11-14)
-  const padY = isMini ? Math.max(1.2, H * 0.14) : Math.max(2.6, H * 0.11);
-  const yTop = padY;
-  const yBot = H - padY;
-  const midY = H / 2;
-  const beamH = yBot - yTop;
-  const bowX = isMini ? 1.4 : 2.8;
-  const sternX = W - (isMini ? 1.4 : 2.8);
-
-  const isCarrier = shipId === 'carrier';
-  const isSub = shipId === 'submarine';
-  const isDestroyer = shipId === 'destroyer';
-
-  const bowLen = isSub
-    ? Math.min(W * 0.24, H * 0.65)
-    : isDestroyer
-    ? Math.min(W * 0.30, H * 0.85)
-    : Math.min(W * 0.22, H * 0.72);
-  const sternBevel = isSub ? Math.min(W * 0.22, H * 0.55) : Math.min(W * 0.08, 4.5);
-
-  const hullPath = isCarrier
-    ? (() => {
-        const deckTop = Math.max(1, yTop - (isMini ? 0.3 : 1.0));
-        const deckBot = Math.min(H - 1, yBot + (isMini ? 0.3 : 0.8));
-        return `M ${bowX} ${yTop + beamH * 0.14} L ${bowX + W * 0.08} ${yTop} L ${W * 0.26} ${deckTop} L ${W * 0.76} ${deckTop} L ${sternX - 2} ${yTop + 0.6} L ${sternX} ${yTop + 2} L ${sternX} ${yBot - 2} L ${sternX - 2} ${deckBot - 0.8} L ${W * 0.14} ${deckBot} L ${bowX + W * 0.05} ${yBot - beamH * 0.12} Z`;
-      })()
-    : isSub
-    ? `M ${bowX + bowLen} ${yTop} L ${W * 0.58} ${yTop} Q ${W * 0.84} ${yTop + beamH * 0.08} ${sternX} ${midY - beamH * 0.22} L ${sternX} ${midY + beamH * 0.22} Q ${W * 0.84} ${yBot - beamH * 0.08} ${W * 0.58} ${yBot} L ${bowX + bowLen} ${yBot} Q ${bowX} ${yBot} ${bowX} ${midY} Q ${bowX} ${yTop} ${bowX + bowLen} ${yTop} Z`
-    : `M ${bowX} ${midY} Q ${bowX + bowLen * 0.45} ${yTop} ${bowX + bowLen} ${yTop} L ${sternX - sternBevel} ${yTop} Q ${sternX} ${yTop + 1} ${sternX} ${yTop + beamH * 0.22} L ${sternX} ${yBot - beamH * 0.22} Q ${sternX} ${yBot - 1} ${sternX - sternBevel} ${yBot} L ${bowX + bowLen} ${yBot} Q ${bowX + bowLen * 0.45} ${yBot} ${bowX} ${midY} Z`;
-
-  const innerDeckPath = isCarrier
-    ? `M ${bowX + W * 0.1} ${yTop + 2} L ${W * 0.75} ${yTop + 1} L ${sternX - 2.5} ${yTop + 2.5} L ${sternX - 2.5} ${yBot - 2} L ${W * 0.16} ${yBot - 1} Z`
-    : isSub
-    ? `M ${bowX + bowLen + 2} ${midY - beamH * 0.14} L ${W * 0.72} ${midY - beamH * 0.12} L ${W * 0.72} ${midY + beamH * 0.12} L ${bowX + bowLen + 2} ${midY + beamH * 0.14} Z`
-    : `M ${bowX + bowLen * 0.55} ${midY} L ${bowX + bowLen + 1} ${yTop + 2} L ${sternX - sternBevel - 1} ${yTop + 2} L ${sternX - sternBevel - 1} ${yBot - 2} L ${bowX + bowLen + 1} ${yBot - 2} Z`;
-
-  // Contenido detallado horizontal
-  const renderHorizontalShipInterior = () => (
-    <G opacity={isSunk ? 0.72 : 1}>
-      {/* Sombra de casco proyectada sobre el océano */}
-      {!isMini && !isGhost && (
-        <Path
-          d={hullPath}
-          transform="translate(1.5, 2.2)"
-          fill="rgba(2, 6, 23, 0.55)"
-        />
-      )}
-
-      {/* Hidroplanos de proa y timones de popa del submarino */}
-      {!isGhost && isSub && (
-        <G>
-          <Rect
-            x={W * 0.22}
-            y={Math.max(0.8, yTop - (isMini ? 1 : 2.2))}
-            width={isMini ? W * 0.08 : 5}
-            height={isMini ? 1.3 : 2.6}
-            rx={0.6}
-            fill="#0d9488"
-            stroke="rgba(204, 251, 241, 0.65)"
-            strokeWidth={0.5}
-          />
-          <Rect
-            x={W * 0.22}
-            y={Math.min(H - 2, yBot - (isMini ? 0.3 : 0.4))}
-            width={isMini ? W * 0.08 : 5}
-            height={isMini ? 1.3 : 2.6}
-            rx={0.6}
-            fill="#0d9488"
-            stroke="rgba(204, 251, 241, 0.65)"
-            strokeWidth={0.5}
-          />
-          {!isMini && (
-            <G>
-              <Line
-                x1={sternX - 1.5}
-                y1={midY - beamH * 0.34}
-                x2={sternX - 1.5}
-                y2={midY + beamH * 0.34}
-                stroke="#5eead4"
-                strokeWidth={1.6}
-              />
-              <Line
-                x1={sternX}
-                y1={midY - 2.6}
-                x2={sternX + 1}
-                y2={midY + 2.6}
-                stroke="#fbbf24"
-                strokeWidth={1.4}
-              />
-            </G>
-          )}
-        </G>
-      )}
-
-      {/* Estela de espuma blanca en popa */}
-      {!isMini && !isGhost && !isSunk && (
-        <G opacity={0.45}>
-          <Path
-            d={`M ${sternX - 2} ${midY - beamH * 0.26} Q ${sternX} ${midY} ${sternX - 2} ${midY + beamH * 0.26}`}
-            stroke="#e0f2fe"
-            strokeWidth={1.2}
-            fill="none"
-          />
-        </G>
-      )}
-
-      {/* Casco principal con acabado metálico */}
-      <Path
-        d={hullPath}
-        fill={`url(#${gradId})`}
-        stroke={strokeColor}
-        strokeWidth={strokeWidth}
-      />
-
-      {/* Cubierta interior y bisel de armadura */}
-      {!isGhost && (
-        <Path
-          d={innerDeckPath}
-          fill={isSub ? 'rgba(20, 184, 166, 0.16)' : 'rgba(15, 23, 42, 0.36)'}
-          stroke="rgba(255, 255, 255, 0.14)"
-          strokeWidth={0.55}
-        />
-      )}
-
-      {/* 1. PORTAAVIONES: Cubierta angular, catapultas, cables de frenado, torre y cazas delta */}
-      {!isGhost && isCarrier && (
-        <G>
-          {/* Pista angular pintada en grafito oscuro */}
-          <Path
-            d={`M ${W * 0.18} ${midY - beamH * 0.30} L ${sternX - 3} ${midY + beamH * 0.02} L ${sternX - 3} ${midY + beamH * 0.34} L ${W * 0.18} ${midY + beamH * 0.04} Z`}
-            fill="rgba(15, 23, 42, 0.55)"
-          />
-          {/* Borde táctico amarillo/rojo de pista */}
-          <Line
-            x1={W * 0.18}
-            y1={midY - beamH * 0.30}
-            x2={sternX - 3}
-            y2={midY + beamH * 0.02}
-            stroke="#facc15"
-            strokeWidth={isMini ? 0.6 : 1.0}
-          />
-          {/* Eje central discontinuo de aterrizaje */}
-          <Line
-            x1={W * 0.20}
-            y1={midY - beamH * 0.13}
-            x2={sternX - 4}
-            y2={midY + beamH * 0.17}
-            stroke="#f8fafc"
-            strokeWidth={isMini ? 0.75 : 1.3}
-            strokeDasharray={isMini ? '2.5,2' : '5,3.5'}
-          />
-          {/* Rieles de catapultas de proa */}
-          {!isMini && (
-            <G>
-              <Line
-                x1={bowX + 5}
-                y1={midY - beamH * 0.18}
-                x2={W * 0.28}
-                y2={midY - beamH * 0.18}
-                stroke="#38bdf8"
-                strokeWidth={1.1}
-              />
-              <Line
-                x1={bowX + 5}
-                y1={midY + beamH * 0.16}
-                x2={W * 0.24}
-                y2={midY + beamH * 0.16}
-                stroke="#38bdf8"
-                strokeWidth={1.1}
-              />
-              {/* 3 cables de detención en cubierta de aterrizaje */}
-              <Line
-                x1={W * 0.78}
-                y1={midY - beamH * 0.08}
-                x2={W * 0.78}
-                y2={midY + beamH * 0.25}
-                stroke="rgba(226, 232, 240, 0.65)"
-                strokeWidth={0.9}
-              />
-              <Line
-                x1={W * 0.84}
-                y1={midY - beamH * 0.06}
-                x2={W * 0.84}
-                y2={midY + beamH * 0.27}
-                stroke="rgba(226, 232, 240, 0.65)"
-                strokeWidth={0.9}
-              />
-            </G>
-          )}
-          {/* Isla / Torre de control en estribor */}
-          <Rect
-            x={W * 0.48}
-            y={yBot - beamH * 0.30}
-            width={W * 0.16}
-            height={beamH * 0.24}
-            rx={1.5}
-            fill="#0f172a"
-            stroke="#cbd5e1"
-            strokeWidth={0.65}
-          />
-          {!isMini && (
-            <Rect
-              x={W * 0.51}
-              y={yBot - beamH * 0.24}
-              width={W * 0.09}
-              height={beamH * 0.10}
-              rx={0.8}
-              fill="#38bdf8"
-            />
-          )}
-          {/* 3 Cazas navales de ala delta en cubierta */}
-          {!isMini && (
-            <G>
-              {/* Caza 1 en catapulta proa */}
-              <Path
-                d={`M ${W * 0.16} ${midY - beamH * 0.18} L ${W * 0.22} ${midY - beamH * 0.30} L ${W * 0.22} ${midY - beamH * 0.06} Z`}
-                fill="#e2e8f0"
-                stroke="#0f172a"
-                strokeWidth={0.5}
-              />
-              {/* Caza 2 en zona de estacionamiento */}
-              <Path
-                d={`M ${W * 0.37} ${yBot - beamH * 0.22} L ${W * 0.43} ${yBot - beamH * 0.34} L ${W * 0.43} ${yBot - beamH * 0.10} Z`}
-                fill="#cbd5e1"
-                stroke="#0f172a"
-                strokeWidth={0.5}
-              />
-              {/* Caza 3 en popa estribor */}
-              <Path
-                d={`M ${W * 0.69} ${yBot - beamH * 0.20} L ${W * 0.75} ${yBot - beamH * 0.32} L ${W * 0.75} ${yBot - beamH * 0.08} Z`}
-                fill="#ef4444"
-                stroke="#ffffff"
-                strokeWidth={0.45}
-              />
-            </G>
-          )}
-        </G>
-      )}
-
-      {/* 2. ACORAZADO: Cubierta de madera teca, 3 torretas triples y ciudadela */}
-      {!isGhost && shipId === 'battleship' && (
-        <G>
-          {/* Cubierta central de teca clásica */}
-          <Rect
-            x={bowX + bowLen + 1}
-            y={midY - beamH * 0.28}
-            width={Math.max(4, sternX - bowX - bowLen - sternBevel - 2)}
-            height={beamH * 0.56}
-            rx={2}
-            fill="rgba(180, 83, 9, 0.48)"
-            stroke="rgba(253, 230, 138, 0.25)"
-            strokeWidth={0.5}
-          />
-          {!isMini && (
-            <Line
-              x1={bowX + bowLen + 3}
-              y1={midY}
-              x2={sternX - sternBevel - 3}
-              y2={midY}
-              stroke="rgba(254, 243, 199, 0.2)"
-              strokeWidth={0.7}
-            />
-          )}
-
-          {/* Torre 1 Proa (3 cañones) */}
-          <Circle
-            cx={W * 0.25}
-            cy={midY}
-            r={isMini ? Math.max(1.8, H * 0.17) : Math.max(3.6, H * 0.16)}
-            fill="#475569"
-            stroke="#e2e8f0"
-            strokeWidth={0.7}
-          />
-          <Line
-            x1={W * 0.25}
-            y1={midY - (isMini ? 0.8 : 1.5)}
-            x2={W * 0.25 - (isMini ? 3.5 : 8.5)}
-            y2={midY - (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.25}
-            y1={midY}
-            x2={W * 0.25 - (isMini ? 3.5 : 8.5)}
-            y2={midY}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.25}
-            y1={midY + (isMini ? 0.8 : 1.5)}
-            x2={W * 0.25 - (isMini ? 3.5 : 8.5)}
-            y2={midY + (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-
-          {/* Torre 2 Superfiring (3 cañones) */}
-          <Circle
-            cx={W * 0.41}
-            cy={midY}
-            r={isMini ? Math.max(1.8, H * 0.17) : Math.max(3.6, H * 0.16)}
-            fill="#64748b"
-            stroke="#e2e8f0"
-            strokeWidth={0.7}
-          />
-          <Line
-            x1={W * 0.41}
-            y1={midY - (isMini ? 0.8 : 1.5)}
-            x2={W * 0.41 - (isMini ? 3.5 : 8.5)}
-            y2={midY - (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.41}
-            y1={midY}
-            x2={W * 0.41 - (isMini ? 3.5 : 8.5)}
-            y2={midY}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.41}
-            y1={midY + (isMini ? 0.8 : 1.5)}
-            x2={W * 0.41 - (isMini ? 3.5 : 8.5)}
-            y2={midY + (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-
-          {/* Ciudadela central blindada */}
-          <Rect
-            x={W * 0.52}
-            y={midY - beamH * 0.28}
-            width={W * 0.17}
-            height={beamH * 0.56}
-            rx={2}
-            fill="#1e293b"
-            stroke="#cbd5e1"
-            strokeWidth={0.75}
-          />
-          <Rect
-            x={W * 0.55}
-            y={midY - beamH * 0.14}
-            width={W * 0.08}
-            height={beamH * 0.28}
-            rx={1}
-            fill="#f59e0b"
-          />
-
-          {/* Torre 3 Popa (3 cañones) */}
-          <Circle
-            cx={W * 0.80}
-            cy={midY}
-            r={isMini ? Math.max(1.8, H * 0.17) : Math.max(3.6, H * 0.16)}
-            fill="#475569"
-            stroke="#e2e8f0"
-            strokeWidth={0.7}
-          />
-          <Line
-            x1={W * 0.80}
-            y1={midY - (isMini ? 0.8 : 1.5)}
-            x2={W * 0.80 + (isMini ? 3.5 : 8.5)}
-            y2={midY - (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.80}
-            y1={midY}
-            x2={W * 0.80 + (isMini ? 3.5 : 8.5)}
-            y2={midY}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-          <Line
-            x1={W * 0.80}
-            y1={midY + (isMini ? 0.8 : 1.5)}
-            x2={W * 0.80 + (isMini ? 3.5 : 8.5)}
-            y2={midY + (isMini ? 0.8 : 1.5)}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.7 : 1.3}
-          />
-        </G>
-      )}
-
-      {/* 3. CRUCERO: Cañón proa, módulo VLS, chimeneas y helipuerto trasero */}
-      {!isGhost && shipId === 'cruiser' && (
-        <G>
-          {/* Cañón automático proa */}
-          <Circle
-            cx={W * 0.22}
-            cy={midY}
-            r={isMini ? 1.7 : 3.2}
-            fill="#e0f2fe"
-            stroke="#0f172a"
-            strokeWidth={0.65}
-          />
-          <Line
-            x1={W * 0.22}
-            y1={midY}
-            x2={W * 0.22 - (isMini ? 3.2 : 7.5)}
-            y2={midY}
-            stroke="#082f49"
-            strokeWidth={isMini ? 0.8 : 1.4}
-          />
-
-          {/* Matriz de lanzadores verticales de misiles VLS */}
-          {!isMini && (
-            <Rect
-              x={W * 0.30}
-              y={midY - beamH * 0.19}
-              width={W * 0.10}
-              height={beamH * 0.38}
-              rx={1}
-              fill="#082f49"
-              stroke="#7dd3fc"
-              strokeWidth={0.7}
-            />
-          )}
-
-          {/* Puente de mando y chimeneas dobles */}
-          <Rect
-            x={W * 0.44}
-            y={midY - beamH * 0.24}
-            width={W * 0.22}
-            height={beamH * 0.48}
-            rx={1.5}
-            fill="#0c4a6e"
-            stroke="#bae6fd"
-            strokeWidth={0.7}
-          />
-          <Circle
-            cx={W * 0.51}
-            cy={midY}
-            r={isMini ? 1 : 1.8}
-            fill="#020617"
-            stroke="#7dd3fc"
-            strokeWidth={0.5}
-          />
-          <Circle
-            cx={W * 0.60}
-            cy={midY}
-            r={isMini ? 1 : 1.8}
-            fill="#020617"
-            stroke="#7dd3fc"
-            strokeWidth={0.5}
-          />
-
-          {/* Helipuerto en cubierta de popa con marca "H" */}
-          <Circle
-            cx={W * 0.81}
-            cy={midY}
-            r={isMini ? Math.max(1.8, H * 0.20) : Math.max(4, H * 0.22)}
-            fill="rgba(15, 23, 42, 0.55)"
-            stroke="#fbbf24"
-            strokeWidth={isMini ? 0.65 : 1}
-          />
-          {!isMini && (
-            <Path
-              d={`M ${W * 0.81 - 2} ${midY - 2.2} L ${W * 0.81 - 2} ${midY + 2.2} M ${W * 0.81 + 2} ${midY - 2.2} L ${W * 0.81 + 2} ${midY + 2.2} M ${W * 0.81 - 2} ${midY} L ${W * 0.81 + 2} ${midY}`}
-              stroke="#f8fafc"
-              strokeWidth={1.1}
-            />
-          )}
-        </G>
-      )}
-
-      {/* 4. SUBMARINO: Vela hidrodinámica, periscopio óptico y ranuras de lastre */}
-      {!isGhost && isSub && (
-        <G>
-          {/* Línea dorsal continua */}
-          {!isMini && (
-            <Line
-              x1={bowX + bowLen}
-              y1={midY}
-              x2={sternX - 4}
-              y2={midY}
-              stroke="rgba(153, 246, 228, 0.25)"
-              strokeWidth={0.9}
-              strokeDasharray="3,2"
-            />
-          )}
-          {/* Vela de mando */}
-          <Rect
-            x={W * 0.39}
-            y={midY - beamH * 0.22}
-            width={W * 0.20}
-            height={beamH * 0.44}
-            rx={isMini ? 1.8 : 3.5}
-            fill="#042f2e"
-            stroke="#5eead4"
-            strokeWidth={0.75}
-          />
-          {/* Lente de periscopio / radar */}
-          <Circle
-            cx={W * 0.48}
-            cy={midY}
-            r={isMini ? 1.1 : 2}
-            fill="#38bdf8"
-            stroke="#ffffff"
-            strokeWidth={0.55}
-          />
-          {!isMini && (
-            <G opacity={0.45}>
-              <Line x1={W * 0.21} y1={yTop + 2} x2={W * 0.34} y2={yTop + 2} stroke="#99f6e4" strokeWidth={0.9} />
-              <Line x1={W * 0.21} y1={yBot - 2} x2={W * 0.34} y2={yBot - 2} stroke="#99f6e4" strokeWidth={0.9} />
-              <Line x1={W * 0.64} y1={yTop + 2.5} x2={W * 0.76} y2={yTop + 3.2} stroke="#99f6e4" strokeWidth={0.9} />
-              <Line x1={W * 0.64} y1={yBot - 2.5} x2={W * 0.76} y2={yBot - 3.2} stroke="#99f6e4" strokeWidth={0.9} />
-            </G>
-          )}
-        </G>
-      )}
-
-      {/* 5. DESTRUCTOR: Interceptor furtivo con chevrón de proa, torreta y lanzamisiles */}
-      {!isGhost && isDestroyer && (
-        <G>
-          {/* Chevrón de velocidad en proa */}
-          {!isMini && (
-            <Path
-              d={`M ${bowX + W * 0.22} ${midY - beamH * 0.20} L ${bowX + W * 0.11} ${midY} L ${bowX + W * 0.22} ${midY + beamH * 0.20}`}
-              stroke="#38bdf8"
-              strokeWidth={1.1}
-              fill="none"
-            />
-          )}
-          {/* Torreta furtiva de tiro rápido */}
-          <Circle
-            cx={W * 0.34}
-            cy={midY}
-            r={isMini ? 1.7 : 3.2}
-            fill="#1e293b"
-            stroke="#f8fafc"
-            strokeWidth={0.65}
-          />
-          <Line
-            x1={W * 0.34}
-            y1={midY}
-            x2={W * 0.34 - (isMini ? 3 : 7)}
-            y2={midY}
-            stroke="#0f172a"
-            strokeWidth={isMini ? 0.8 : 1.4}
-          />
-          {/* Puente angular + barra radar */}
-          <Rect
-            x={W * 0.50}
-            y={midY - beamH * 0.23}
-            width={W * 0.20}
-            height={beamH * 0.46}
-            rx={1.5}
-            fill="#0f172a"
-            stroke="#cbd5e1"
-            strokeWidth={0.65}
-          />
-          <Line
-            x1={W * 0.60}
-            y1={midY - beamH * 0.16}
-            x2={W * 0.60}
-            y2={midY + beamH * 0.16}
-            stroke="#38bdf8"
-            strokeWidth={isMini ? 0.75 : 1.2}
-          />
-          {/* Celdas lanzamisiles en popa */}
-          {!isMini && (
-            <G>
-              <Rect
-                x={W * 0.76}
-                y={midY - beamH * 0.20}
-                width={W * 0.10}
-                height={beamH * 0.16}
-                rx={0.8}
-                fill="#ef4444"
-              />
-              <Rect
-                x={W * 0.76}
-                y={midY + beamH * 0.04}
-                width={W * 0.10}
-                height={beamH * 0.16}
-                rx={0.8}
-                fill="#ef4444"
-              />
-            </G>
-          )}
-        </G>
-      )}
-    </G>
-  );
-
-  return (
-    <Svg
-      width={svgWidth}
-      height={svgHeight}
-      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-      pointerEvents="none"
-    >
-      <Defs>
-        <SvgLinearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0%" stopColor={fillStart} />
-          <Stop offset="50%" stopColor={fillMid} />
-          <Stop offset="100%" stopColor={fillEnd} />
-        </SvgLinearGradient>
-      </Defs>
-
-      {/* Si es vertical, aplicar rotación exacta de 90 grados horaria sin duplicar código */}
-      {isHoriz || isMini ? (
-        renderHorizontalShipInterior()
-      ) : (
-        <G transform={`rotate(90) translate(0, -${H})`}>
-          {renderHorizontalShipInterior()}
-        </G>
-      )}
-    </Svg>
-  );
-});
-
-const OceanSonarOverlay = React.memo<{ gridWidth: number; coordsHeaderPx: number }>(({
-  gridWidth,
-  coordsHeaderPx,
-}) => {
-  const half = gridWidth / 2;
-  return (
-    <Svg
-      style={[StyleSheet.absoluteFill, { left: coordsHeaderPx }]}
-      pointerEvents="none"
-      width={gridWidth}
-      height={gridWidth}
-    >
-      {/* Anillos concéntricos de radar naval */}
-      <Circle
-        cx={half}
-        cy={half}
-        r={gridWidth * 0.18}
-        stroke="rgba(56, 189, 248, 0.14)"
-        strokeWidth={0.9}
-        strokeDasharray="4,4"
-        fill="none"
-      />
-      <Circle
-        cx={half}
-        cy={half}
-        r={gridWidth * 0.34}
-        stroke="rgba(56, 189, 248, 0.12)"
-        strokeWidth={0.9}
-        strokeDasharray="5,5"
-        fill="none"
-      />
-      <Circle
-        cx={half}
-        cy={half}
-        r={gridWidth * 0.48}
-        stroke="rgba(56, 189, 248, 0.11)"
-        strokeWidth={1}
-        fill="none"
-      />
-      {/* Ejes de retícula de sonar */}
-      <Line
-        x1={half}
-        y1={0}
-        x2={half}
-        y2={gridWidth}
-        stroke="rgba(56, 189, 248, 0.10)"
-        strokeWidth={0.8}
-      />
-      <Line
-        x1={0}
-        y1={half}
-        x2={gridWidth}
-        y2={half}
-        stroke="rgba(56, 189, 248, 0.10)"
-        strokeWidth={0.8}
-      />
-      {/* Ondas oceánicas sutiles */}
-      <Path
-        d={`M 0 ${gridWidth * 0.25} Q ${gridWidth * 0.25} ${gridWidth * 0.22} ${half} ${gridWidth * 0.25} T ${gridWidth} ${gridWidth * 0.25}`}
-        stroke="rgba(125, 211, 252, 0.11)"
-        strokeWidth={1.1}
-        fill="none"
-      />
-      <Path
-        d={`M 0 ${gridWidth * 0.56} Q ${gridWidth * 0.3} ${gridWidth * 0.59} ${gridWidth * 0.6} ${gridWidth * 0.54} T ${gridWidth} ${gridWidth * 0.56}`}
-        stroke="rgba(125, 211, 252, 0.09)"
-        strokeWidth={1.1}
-        fill="none"
-      />
-      <Path
-        d={`M 0 ${gridWidth * 0.84} Q ${gridWidth * 0.2} ${gridWidth * 0.81} ${half} ${gridWidth * 0.85} T ${gridWidth} ${gridWidth * 0.84}`}
-        stroke="rgba(125, 211, 252, 0.10)"
-        strokeWidth={1.1}
-        fill="none"
-      />
-    </Svg>
-  );
-});
 
 // ============================================================================
 // COMPONENTE PRINCIPAL: BATTLESHIP ARENA
@@ -962,6 +70,7 @@ export const BattleshipArena: React.FC<Props> = ({
   const partnerAvatarUri = getAvatarUri(partnerProfile);
   const formatShotCoord = (cell: number) =>
     `${COLS_LETTERS[cell % 10]}${Math.floor(cell / 10) + 1}`;
+  const { colors, isDark } = useTheme();
 
   const [radarMode, setRadarMode] = useState<'attack' | 'fleet'>('attack');
   const [localSetupFleet, setLocalSetupFleet] = useState<BattleshipShip[] | null>(null);
@@ -1505,47 +614,70 @@ export const BattleshipArena: React.FC<Props> = ({
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* ================= FASE 1: INVITACIÓN / SALA DE ESPERA ================= */}
       {(bs.phase === 'idle' || bs.phase === 'invited') && (
         <View style={[styles.cardContainer, GAMES_THEME.shadows.card]}>
           <LinearGradient
-            colors={GAMES_THEME.colors.oceanDeep}
+            colors={['#020617', '#082f49', '#0c4a6e']}
             style={[styles.oceanCard as any, GAMES_THEME.shadows.glowCyan]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
           >
-            <Animated.View
-              style={[
-                styles.radarEmblem,
-                {
-                  transform: [
-                    {
-                      scale: radarPulseAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [1, 1.15],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {bs.phase === 'invited' && bs.invitedBy && getAvatarUri(bs.invitedBy) ? (
-                <Image
-                  source={{ uri: getAvatarUri(bs.invitedBy)! }}
-                  style={styles.inviteAvatarImg}
-                />
-              ) : (
-                <Ionicons name="boat" size={38} color="#38bdf8" />
-              )}
-            </Animated.View>
+            <View style={styles.navalTopBadge}>
+              <Ionicons name="radio" size={12} color="#38bdf8" />
+              <Text style={styles.navalTopBadgeText}>MANDO NAVAL • RADAR 10×10</Text>
+            </View>
 
-            <Text style={styles.oceanCardTitle}>Battleship Naval en Pareja</Text>
+            <View style={styles.radarEmblemOuterRing}>
+              <Animated.View
+                style={[
+                  styles.radarEmblem,
+                  {
+                    marginBottom: 0,
+                    transform: [
+                      {
+                        scale: radarPulseAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [1, 1.12],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              >
+                {bs.phase === 'invited' && bs.invitedBy && getAvatarUri(bs.invitedBy) ? (
+                  <Image
+                    source={{ uri: getAvatarUri(bs.invitedBy)! }}
+                    style={styles.inviteAvatarImg}
+                  />
+                ) : (
+                  <Ionicons name="boat" size={36} color="#38bdf8" />
+                )}
+              </Animated.View>
+            </View>
+
+            <Text style={styles.oceanCardTitle}>Batalla Naval Táctica</Text>
             <Text style={styles.oceanCardSubtitle}>
               {bs.phase === 'invited'
-                ? `${bs.invitedBy ? getDisplayName(bs.invitedBy) : partnerDisplayName} te desafió a un combate naval.`
-                : `Invita a ${partnerDisplayName} a un combate táctico en el océano de 10x10.`}
+                ? `${bs.invitedBy ? getDisplayName(bs.invitedBy) : partnerDisplayName} te desafió a un duelo naval en alta mar.`
+                : `Despliega tus 5 buques de guerra y hunde la flota de ${partnerDisplayName}.`}
             </Text>
+
+            <View style={styles.navalSpecsRow}>
+              <View style={styles.navalSpecPill}>
+                <Ionicons name="shield-checkmark-outline" size={13} color="#7dd3fc" />
+                <Text style={styles.navalSpecText}>5 Buques</Text>
+              </View>
+              <View style={styles.navalSpecPill}>
+                <Ionicons name="grid-outline" size={13} color="#7dd3fc" />
+                <Text style={styles.navalSpecText}>Radar 10×10</Text>
+              </View>
+              <View style={styles.navalSpecPill}>
+                <Ionicons name="locate" size={13} color="#7dd3fc" />
+                <Text style={styles.navalSpecText}>En Vivo</Text>
+              </View>
+            </View>
 
             {bs.phase === 'invited' && bs.invitedBy !== currentProfile ? (
               <GameButton
@@ -1572,15 +704,23 @@ export const BattleshipArena: React.FC<Props> = ({
         <Animated.View
           style={[styles.setupWrap, { transform: [{ translateX: shakeAnim }] }]}
         >
-          {/* Barra Superior con Controles */}
-          <View style={[styles.setupToolsBar, { width: exactFrameWidth }]}>
+          {/* Barra Superior Táctica con Controles */}
+          <LinearGradient
+            colors={['#082f49', '#0f172a']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.setupConsoleCard, { width: exactFrameWidth }]}
+          >
             <View style={styles.setupInfoTextGroup}>
-              <Text style={styles.setupHeaderTitle}>Acomoda tu Flota</Text>
+              <View style={styles.setupTitleRow}>
+                <Ionicons name="compass" size={14} color="#38bdf8" />
+                <Text style={styles.setupConsoleTitle}>DESPLIEGUE DE FLOTA</Text>
+              </View>
               {/* Línea de ayuda interactiva dinámica */}
               <View
                 style={[
-                  styles.helpBannerPill,
-                  helpBanner?.isError && styles.helpBannerPillError,
+                  styles.helpBannerPillTactical,
+                  helpBanner?.isError && styles.helpBannerPillTacticalError,
                 ]}
               >
                 <Ionicons
@@ -1592,19 +732,19 @@ export const BattleshipArena: React.FC<Props> = ({
                       : 'information-circle'
                   }
                   size={12}
-                  color={helpBanner?.isError ? '#ef4444' : '#64748b'}
+                  color={helpBanner?.isError ? '#fca5a5' : '#7dd3fc'}
                 />
                 <Text
                   style={[
-                    styles.helpBannerText,
-                    helpBanner?.isError && styles.helpBannerTextError,
+                    styles.helpBannerTextTactical,
+                    helpBanner?.isError && { color: '#fecaca' },
                   ]}
                   numberOfLines={1}
                 >
                   {helpBanner?.text ||
                     (selectedSetupShipId
-                      ? 'Arrástralo o toca Rotar'
-                      : 'Toca un barco para seleccionarlo')}
+                      ? 'Arrastra el buque o toca Rotar'
+                      : 'Toca un barco para acomodarlo')}
                 </Text>
               </View>
             </View>
@@ -1612,25 +752,25 @@ export const BattleshipArena: React.FC<Props> = ({
             <View style={styles.setupActionsRow}>
               <TouchableOpacity
                 onPress={handleRandomizeFleet}
-                style={styles.actionChip}
+                style={styles.tacticalActionBtn}
                 accessibilityLabel="Posición aleatoria de barcos"
-                activeOpacity={0.7}
+                activeOpacity={0.75}
               >
-                <Ionicons name="shuffle" size={14} color="#0284c7" />
-                <Text style={styles.actionChipText}>Aleatorio</Text>
+                <Ionicons name="shuffle" size={14} color="#7dd3fc" />
+                <Text style={styles.tacticalActionText}>Azar</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={() => handleSmartRotate(selectedSetupShipId)}
-                style={[styles.actionChip, styles.actionChipRotate]}
+                style={[styles.tacticalActionBtn, styles.tacticalActionBtnPrimary]}
                 accessibilityLabel="Rotar barco seleccionado"
-                activeOpacity={0.7}
+                activeOpacity={0.75}
               >
                 <Ionicons name="sync" size={14} color="#ffffff" />
-                <Text style={[styles.actionChipText, { color: '#ffffff' }]}>Rotar</Text>
+                <Text style={[styles.tacticalActionText, { color: '#ffffff' }]}>Rotar</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </LinearGradient>
 
           {/* Tablero Océano 10x10 con Coordenadas Exactas */}
           <LinearGradient
@@ -1797,11 +937,19 @@ export const BattleshipArena: React.FC<Props> = ({
             </View>
           </LinearGradient>
 
-          {/* Panel de Flota: Tarjetas con ancho uniforme, nombre arriba, mini silueta y casillas abajo */}
-          <View style={[styles.fleetRosterCard, { width: exactFrameWidth }]}>
-            <Text style={styles.fleetRosterTitle}>
-              Flota ({myFleet.length} buques):
-            </Text>
+          {/* Hangar de Flota Táctico: Tarjetas con silueta e indicador de bloques */}
+          <LinearGradient
+            colors={['#0f172a', '#082f49']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.fleetHangarCard, { width: exactFrameWidth }]}
+          >
+            <View style={styles.fleetHangarHeader}>
+              <Text style={styles.fleetHangarTitle}>
+                HANGAR DE FLOTA ({myFleet.length} BUQUES)
+              </Text>
+              <Text style={styles.fleetHangarHint}>Toca para girar</Text>
+            </View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -1810,7 +958,7 @@ export const BattleshipArena: React.FC<Props> = ({
               {myFleet.map((s) => {
                 const conf = SHIP_CONFIG[s.id] || { name: s.id, size: s.size, bg: '#0284c7' };
                 const isSel = s.id === selectedSetupShipId;
-                const fleetCardWidth = Math.max(92, Math.round((exactFrameWidth - 36) / 3.35));
+                const fleetCardWidth = Math.max(96, Math.round((exactFrameWidth - 36) / 3.25));
 
                 return (
                   <TouchableOpacity
@@ -1827,9 +975,9 @@ export const BattleshipArena: React.FC<Props> = ({
                       }
                     }}
                     style={[
-                      styles.fleetUniformCard,
+                      styles.fleetTacticalCard,
                       { width: fleetCardWidth },
-                      isSel && styles.fleetMiniCardSelected,
+                      isSel && styles.fleetTacticalCardSelected,
                     ]}
                     activeOpacity={0.8}
                     accessibilityLabel={`Barco ${conf.name}, tamaño ${conf.size}`}
@@ -1837,15 +985,18 @@ export const BattleshipArena: React.FC<Props> = ({
                     {/* Nombre arriba + ícono ✓ pequeño */}
                     <View style={styles.fleetCardHeaderRow}>
                       <Text
-                        style={[styles.fleetCardNameText, isSel && { color: '#0284c7' }]}
+                        style={[
+                          styles.fleetTacticalName,
+                          isSel && { color: '#38bdf8' },
+                        ]}
                         numberOfLines={1}
                       >
                         {conf.name}
                       </Text>
-                      <Ionicons name="checkmark-circle" size={13} color="#16a34a" />
+                      <Ionicons name="checkmark-circle" size={13} color={isSel ? '#38bdf8' : '#22c55e'} />
                     </View>
 
-                    {/* Mini silueta legible que ocupa el ancho completo de la tarjeta */}
+                    {/* Mini silueta legible */}
                     <View style={styles.miniShipSpriteWrap}>
                       <NavalShipSprite
                         shipId={s.id}
@@ -1858,13 +1009,23 @@ export const BattleshipArena: React.FC<Props> = ({
                       />
                     </View>
 
-                    {/* "X casillas" abajo */}
-                    <Text style={styles.fleetCardSizeText}>{conf.size} casillas</Text>
+                    {/* Bloques de tamaño tácticos */}
+                    <View style={styles.shipSizeBlocksRow}>
+                      {Array.from({ length: conf.size }).map((_, bIdx) => (
+                        <View
+                          key={bIdx}
+                          style={[
+                            styles.shipSizeBlock,
+                            isSel && { backgroundColor: '#38bdf8' },
+                          ]}
+                        />
+                      ))}
+                    </View>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
-          </View>
+          </LinearGradient>
 
           {/* Dock Inferior: Confirmar Flota o Modificar Flota */}
           <View style={[styles.setupDockContainer, { width: exactFrameWidth }]}>
@@ -1878,9 +1039,17 @@ export const BattleshipArena: React.FC<Props> = ({
               />
             ) : (
               <View style={{ width: '100%', gap: 8 }}>
-                <View style={styles.waitingPartnerBadge}>
-                  <Ionicons name="time-outline" size={16} color="#0284c7" />
-                  <Text style={styles.waitingPartnerText}>
+                <View
+                  style={[
+                    styles.waitingPartnerBadge,
+                    isDark && {
+                      backgroundColor: 'rgba(2, 132, 199, 0.16)',
+                      borderColor: 'rgba(56, 189, 248, 0.35)',
+                    },
+                  ]}
+                >
+                  <Ionicons name="time-outline" size={16} color={isDark ? '#7dd3fc' : '#0284c7'} />
+                  <Text style={[styles.waitingPartnerText, isDark && { color: '#7dd3fc' }]}>
                     {isPartnerReady
                       ? '¡Ambos listos! Iniciando radar naval...'
                       : 'Esperando a que tu pareja confirme su flota...'}
@@ -1901,38 +1070,74 @@ export const BattleshipArena: React.FC<Props> = ({
       {/* ================= FASE 3: COMBATE NAVAL EN VIVO ================= */}
       {(bs.phase === 'battle' || bs.phase === 'finished') && (
         <View style={styles.battleWrap}>
-          {/* HUD Superior de Almirantes + Feedback de Último Disparo */}
-          <View style={[styles.battleHudCard, { width: exactFrameWidth }, GAMES_THEME.shadows.soft]}>
-            <View style={[styles.hudPlayerChip, isMyTurn && styles.hudPlayerChipActive]}>
-              <View style={styles.hudAvatarCircle}>
+          {/* HUD Superior de Almirantes (Consola de Telemetría Naval) */}
+          <LinearGradient
+            colors={['#082f49', '#0f172a']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              styles.battleHudConsole,
+              { width: exactFrameWidth },
+              GAMES_THEME.shadows.card,
+            ]}
+          >
+            {/* Almirante Local */}
+            <View
+              style={[
+                styles.hudPlayerChip,
+                isMyTurn && styles.hudPlayerChipTacticalActive,
+              ]}
+            >
+              <View
+                style={[
+                  styles.hudAvatarCircle,
+                  {
+                    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                    borderWidth: 1.5,
+                    borderColor: isMyTurn ? '#38bdf8' : 'rgba(148, 163, 184, 0.35)',
+                  },
+                ]}
+              >
                 {myAvatarUri ? (
                   <Image source={{ uri: myAvatarUri }} style={styles.hudAvatarImg} />
                 ) : (
-                  <Text style={styles.hudAvatarInitial}>{myDisplayName.charAt(0).toUpperCase()}</Text>
+                  <Text style={[styles.hudAvatarInitial, { color: '#7dd3fc' }]}>{myDisplayName.charAt(0).toUpperCase()}</Text>
                 )}
               </View>
               <View style={{ flexShrink: 1 }}>
-                <Text style={styles.hudPlayerName} numberOfLines={1}>{myDisplayName}</Text>
-                <Text style={styles.hudPlayerFleetText}>
-                  {currentProfile === 'Karla' ? remainingShipsKarla : remainingShipsJavier}/5 barcos
-                </Text>
+                <Text style={[styles.hudPlayerName, { color: '#ffffff' }]} numberOfLines={1}>{myDisplayName}</Text>
+                <View style={styles.hudIntegrityRow}>
+                  {Array.from({ length: 5 }).map((_, i) => {
+                    const alive = i < (currentProfile === 'Karla' ? remainingShipsKarla : remainingShipsJavier);
+                    return (
+                      <View
+                        key={i}
+                        style={[
+                          styles.hudIntegrityPip,
+                          { backgroundColor: alive ? '#38bdf8' : 'rgba(148, 163, 184, 0.25)' },
+                        ]}
+                      />
+                    );
+                  })}
+                </View>
               </View>
             </View>
 
+            {/* Telemetría Central de Último Disparo */}
             <View
               style={[
                 styles.lastShotBanner,
                 bs.lastShot?.sunkShipName
-                  ? styles.lastShotSunk
+                  ? styles.lastShotTacticalSunk
                   : bs.lastShot?.hit
-                  ? styles.lastShotHit
-                  : styles.lastShotWater,
+                  ? styles.lastShotTacticalHit
+                  : styles.lastShotTacticalWater,
               ]}
             >
               <Text
                 style={[
                   styles.lastShotText,
-                  bs.lastShot?.hit ? { color: '#991b1b' } : { color: '#0369a1' },
+                  bs.lastShot?.hit ? { color: '#fecaca' } : { color: '#bae6fd' },
                 ]}
                 numberOfLines={2}
               >
@@ -1941,29 +1146,56 @@ export const BattleshipArena: React.FC<Props> = ({
                       bs.lastShot.sunkShipName
                         ? `💥 ${bs.lastShot.sunkShipName}`
                         : bs.lastShot.hit
-                        ? '🔥 Impacto'
-                        : '💧 Agua'
+                        ? '🔥 IMPACTO'
+                        : '💧 AGUA'
                     }`
-                  : '⚓ Sin disparos aún'}
+                  : '⚓ RADAR ACTIVO'}
               </Text>
             </View>
 
-            <View style={[styles.hudPlayerChip, !isMyTurn && bs.phase === 'battle' && styles.hudPlayerChipActive, { flexDirection: 'row-reverse' }]}>
-              <View style={styles.hudAvatarCircle}>
+            {/* Almirante Rival */}
+            <View
+              style={[
+                styles.hudPlayerChip,
+                !isMyTurn && bs.phase === 'battle' && styles.hudPlayerChipTacticalActive,
+                { flexDirection: 'row-reverse' },
+              ]}
+            >
+              <View
+                style={[
+                  styles.hudAvatarCircle,
+                  {
+                    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                    borderWidth: 1.5,
+                    borderColor: !isMyTurn && bs.phase === 'battle' ? '#38bdf8' : 'rgba(148, 163, 184, 0.35)',
+                  },
+                ]}
+              >
                 {partnerAvatarUri ? (
                   <Image source={{ uri: partnerAvatarUri }} style={styles.hudAvatarImg} />
                 ) : (
-                  <Text style={styles.hudAvatarInitial}>{partnerDisplayName.charAt(0).toUpperCase()}</Text>
+                  <Text style={[styles.hudAvatarInitial, { color: '#7dd3fc' }]}>{partnerDisplayName.charAt(0).toUpperCase()}</Text>
                 )}
               </View>
               <View style={{ alignItems: 'flex-end', flexShrink: 1 }}>
-                <Text style={styles.hudPlayerName} numberOfLines={1}>{partnerDisplayName}</Text>
-                <Text style={styles.hudPlayerFleetText}>
-                  {currentProfile === 'Karla' ? remainingShipsJavier : remainingShipsKarla}/5 barcos
-                </Text>
+                <Text style={[styles.hudPlayerName, { color: '#ffffff' }]} numberOfLines={1}>{partnerDisplayName}</Text>
+                <View style={styles.hudIntegrityRow}>
+                  {Array.from({ length: 5 }).map((_, i) => {
+                    const alive = i < (currentProfile === 'Karla' ? remainingShipsJavier : remainingShipsKarla);
+                    return (
+                      <View
+                        key={i}
+                        style={[
+                          styles.hudIntegrityPip,
+                          { backgroundColor: alive ? '#f43f5e' : 'rgba(148, 163, 184, 0.25)' },
+                        ]}
+                      />
+                    );
+                  })}
+                </View>
               </View>
             </View>
-          </View>
+          </LinearGradient>
 
           {/* Tracker Visual de Flota Enemiga (5 siluetas con estado flotando/hundido) */}
           <View style={[styles.enemyFleetTrackerCard, { width: exactFrameWidth }]}>
@@ -1997,8 +1229,13 @@ export const BattleshipArena: React.FC<Props> = ({
             </View>
           </View>
 
-          {/* Toggle de Modos: Radar Ataque vs Mis Barcos */}
-          <View style={[styles.radarToggleContainer, { width: exactFrameWidth }]}>
+          {/* Toggle de Modos Táctico: Radar Ataque vs Mis Barcos */}
+          <View
+            style={[
+              styles.radarToggleTactical,
+              { width: exactFrameWidth },
+            ]}
+          >
             <TouchableOpacity
               onPress={() => {
                 void triggerGameHaptic('selection');
@@ -2006,21 +1243,25 @@ export const BattleshipArena: React.FC<Props> = ({
               }}
               style={[
                 styles.radarModeTab,
-                radarMode === 'attack' && styles.radarModeTabActive,
+                radarMode === 'attack' &&
+                  (isMyTurn && bs.phase === 'battle'
+                    ? styles.radarModeTabAttackActive
+                    : styles.radarModeTabActive),
               ]}
             >
               <Ionicons
                 name="locate"
                 size={14}
-                color={radarMode === 'attack' ? '#ffffff' : '#64748b'}
+                color={radarMode === 'attack' ? '#ffffff' : '#94a3b8'}
               />
               <Text
                 style={[
                   styles.radarModeTabText,
+                  { color: '#94a3b8' },
                   radarMode === 'attack' && { color: '#ffffff', fontWeight: '800' },
                 ]}
               >
-                {bs.phase === 'finished' ? 'Tablero del Otro' : `Radar Ataque (${currentProfile === 'Karla' ? remainingShipsJavier : remainingShipsKarla}/5)`}
+                {bs.phase === 'finished' ? 'Tablero Rival' : `Radar Ataque (${currentProfile === 'Karla' ? remainingShipsJavier : remainingShipsKarla}/5)`}
               </Text>
             </TouchableOpacity>
 
@@ -2037,11 +1278,12 @@ export const BattleshipArena: React.FC<Props> = ({
               <Ionicons
                 name="shield"
                 size={14}
-                color={radarMode === 'fleet' ? '#ffffff' : '#64748b'}
+                color={radarMode === 'fleet' ? '#ffffff' : '#94a3b8'}
               />
               <Text
                 style={[
                   styles.radarModeTabText,
+                  { color: '#94a3b8' },
                   radarMode === 'fleet' && { color: '#ffffff', fontWeight: '800' },
                 ]}
               >
@@ -2787,5 +2029,231 @@ const styles = StyleSheet.create({
   },
   sunkSkullText: {
     fontSize: 9,
+  },
+  // Nuevos estilos tácticos profesionales (Centro de Mando Naval)
+  navalTopBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 99,
+    marginBottom: 18,
+  },
+  navalTopBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    color: '#7dd3fc',
+    letterSpacing: 1,
+  },
+  radarEmblemOuterRing: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    borderWidth: 1.5,
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+    backgroundColor: 'rgba(14, 165, 233, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  navalSpecsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 20,
+    flexWrap: 'wrap',
+  },
+  navalSpecPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  navalSpecText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#e0f2fe',
+  },
+  setupConsoleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.3)',
+    marginBottom: 8,
+  },
+  setupTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  setupConsoleTitle: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    color: '#e0f2fe',
+    letterSpacing: 0.7,
+  },
+  helpBannerPillTactical: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(14, 165, 233, 0.14)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+    alignSelf: 'flex-start',
+  },
+  helpBannerPillTacticalError: {
+    backgroundColor: 'rgba(239, 68, 68, 0.22)',
+    borderColor: 'rgba(248, 113, 113, 0.55)',
+  },
+  helpBannerTextTactical: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#bae6fd',
+  },
+  tacticalActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.4)',
+  },
+  tacticalActionBtnPrimary: {
+    backgroundColor: '#0284c7',
+    borderColor: '#38bdf8',
+  },
+  tacticalActionText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#7dd3fc',
+  },
+  fleetHangarCard: {
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+  },
+  fleetHangarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  fleetHangarTitle: {
+    fontSize: 11,
+    fontWeight: '900',
+    color: '#7dd3fc',
+    letterSpacing: 0.7,
+  },
+  fleetHangarHint: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#94a3b8',
+  },
+  fleetTacticalCard: {
+    backgroundColor: 'rgba(2, 6, 23, 0.65)',
+    borderRadius: 12,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.24)',
+    alignItems: 'center',
+    gap: 5,
+  },
+  fleetTacticalCardSelected: {
+    backgroundColor: 'rgba(2, 132, 199, 0.25)',
+    borderColor: '#38bdf8',
+    borderWidth: 1.5,
+  },
+  fleetTacticalName: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#f1f5f9',
+    flex: 1,
+    marginRight: 2,
+  },
+  shipSizeBlocksRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    alignSelf: 'flex-start',
+  },
+  shipSizeBlock: {
+    width: 10,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(125, 211, 252, 0.45)',
+  },
+  battleHudConsole: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    borderRadius: 16,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.32)',
+    marginBottom: 6,
+  },
+  hudPlayerChipTacticalActive: {
+    borderColor: '#38bdf8',
+    backgroundColor: 'rgba(14, 165, 233, 0.18)',
+  },
+  hudIntegrityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: 3,
+  },
+  hudIntegrityPip: {
+    width: 9,
+    height: 4,
+    borderRadius: 2,
+  },
+  lastShotTacticalWater: {
+    backgroundColor: 'rgba(14, 165, 233, 0.14)',
+    borderColor: 'rgba(56, 189, 248, 0.35)',
+  },
+  lastShotTacticalHit: {
+    backgroundColor: 'rgba(234, 88, 12, 0.24)',
+    borderColor: 'rgba(251, 146, 60, 0.65)',
+  },
+  lastShotTacticalSunk: {
+    backgroundColor: 'rgba(220, 38, 38, 0.3)',
+    borderColor: 'rgba(248, 113, 113, 0.75)',
+  },
+  radarToggleTactical: {
+    flexDirection: 'row',
+    backgroundColor: '#0f172a',
+    borderRadius: 14,
+    padding: 3,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.28)',
+  },
+  radarModeTabAttackActive: {
+    backgroundColor: '#dc2626',
   },
 });

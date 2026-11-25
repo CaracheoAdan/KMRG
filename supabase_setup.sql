@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS milestones (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 4. Tabla de Interacciones ("Pensando en ti" / Latidos en tiempo real / Estados de sincronización)
+-- 4. Tabla de Interacciones ("Pensando en ti" / Latidos en tiempo real / Historial / Fallback)
 CREATE TABLE IF NOT EXISTS interactions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     sender VARCHAR(50) NOT NULL DEFAULT 'Javier',
@@ -38,16 +38,25 @@ CREATE TABLE IF NOT EXISTS interactions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 4B. Tabla de Estado Único con UPSERT (sin inflar la base con snapshots repetidos)
+CREATE TABLE IF NOT EXISTS couple_states (
+    state_key VARCHAR(120) PRIMARY KEY,
+    sender VARCHAR(50) NOT NULL DEFAULT 'Javier',
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Índices de alto rendimiento para búsquedas instantáneas
 CREATE INDEX IF NOT EXISTS idx_messages_scheduled ON messages (scheduled_date);
 CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages (recipient);
 CREATE INDEX IF NOT EXISTS idx_interactions_type_created ON interactions (type, created_at DESC);
 
 -- 5. Habilitar Row Level Security (RLS) con políticas públicas anónimas
--- Esto permite que la app móvil funcione con la clave anon sin necesidad de login complejo
+-- Nota: abajo en la sección 10 se incluye la plantilla opcional para restringir RLS a cuentas autenticadas.
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE milestones ENABLE ROW LEVEL SECURITY;
 ALTER TABLE interactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE couple_states ENABLE ROW LEVEL SECURITY;
 
 -- Políticas de lectura y escritura universales para la pareja (idempotentes)
 DO $$
@@ -60,6 +69,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'interactions' AND policyname = 'Permitir todo en interactions') THEN
         CREATE POLICY "Permitir todo en interactions" ON interactions FOR ALL USING (true) WITH CHECK (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'couple_states' AND policyname = 'Permitir todo en couple_states') THEN
+        CREATE POLICY "Permitir todo en couple_states" ON couple_states FOR ALL USING (true) WITH CHECK (true);
     END IF;
 END $$;
 
@@ -86,9 +98,16 @@ BEGIN
     ) THEN
         ALTER PUBLICATION supabase_realtime ADD TABLE interactions;
     END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables 
+        WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'couple_states'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE couple_states;
+    END IF;
 END $$;
 
--- 7. Configuración de Supabase Storage para Multimedia (Fotos y Notas de Voz)
+-- 7. Configuración de Supabase Storage para Multimedia (Fotos)
 -- Crear bucket público 'kmrg-media' si no existe
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
@@ -156,3 +175,29 @@ ON CONFLICT DO NOTHING;
 INSERT INTO milestones (author, title, date, image_url) VALUES 
 ('Javier', 'Nuestro primer recuerdo en la app', CURRENT_DATE, 'https://images.unsplash.com/photo-1518199266791-5375a83190b7?w=800')
 ON CONFLICT DO NOTHING;
+
+-- 10. [OPCIONAL - SEGURIDAD ESTRICTA CON SUPABASE AUTH]
+-- Cuando creen 2 usuarios en Supabase Auth (Authentication -> Users) y configuren
+-- signInWithPassword en la app, ejecuten este bloque reemplazando los correos:
+/*
+DROP POLICY IF EXISTS "Permitir todo en messages" ON messages;
+DROP POLICY IF EXISTS "Permitir todo en milestones" ON milestones;
+DROP POLICY IF EXISTS "Permitir todo en interactions" ON interactions;
+DROP POLICY IF EXISTS "Permitir todo en couple_states" ON couple_states;
+
+CREATE POLICY "Solo pareja autenticada en messages" ON messages
+  FOR ALL USING (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'))
+  WITH CHECK (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'));
+
+CREATE POLICY "Solo pareja autenticada en milestones" ON milestones
+  FOR ALL USING (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'))
+  WITH CHECK (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'));
+
+CREATE POLICY "Solo pareja autenticada en interactions" ON interactions
+  FOR ALL USING (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'))
+  WITH CHECK (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'));
+
+CREATE POLICY "Solo pareja autenticada en couple_states" ON couple_states
+  FOR ALL USING (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'))
+  WITH CHECK (auth.role() = 'authenticated' AND (auth.jwt() ->> 'email') IN ('javier@tu-correo.com', 'karla@tu-correo.com'));
+*/

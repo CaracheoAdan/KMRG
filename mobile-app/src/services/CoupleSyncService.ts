@@ -1,995 +1,107 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../config/supabase';
 import {
-  BucketItem,
   DominoState,
   DrawGuessState,
   HomeState,
-  LetterExtraData,
-  LoveReason,
-  MovieItem,
   MoviesAndPlansState,
-  QuickNoteMessage,
   SpecialPlace,
-  TimeCapsuleItem,
   UnoState,
   UserProfile,
-  VoiceNoteData,
 } from '../types';
 import { toLocalDateString } from './StorageService';
 import { sanitizeInput } from '../theme/designSystem';
+import {
+  enqueueSyncMutation,
+  flushSyncOutbox,
+  removeSyncMutation,
+  FlushOutboxResult,
+} from './SyncOutboxService';
+import {
+  stripLegacyEmoji,
+  normalizeHomeState,
+  mergeHomeStates,
+} from './sync/homeMerge';
+import {
+  normalizeMoviesState,
+  mergeMoviesStates,
+} from './sync/moviesMerge';
+import {
+  SpecialPlacesState,
+  DEFAULT_PLACES_STATE,
+  normalizePlacesState,
+  mergeSpecialPlaces,
+} from './sync/placesMerge';
+import {
+  sealHiddenData,
+  unsealHiddenData,
+  sealGamesPayloadForNetwork,
+} from './sync/gamesCrypto';
 
 const HOME_STATE_KEY = '@kmrg_couple_home_state_v2';
 const MOVIES_STATE_KEY = '@kmrg_couple_movies_state_v2';
 const GAMES_STATE_KEY = '@kmrg_couple_games_state_v2';
 const PLACES_STATE_KEY = '@kmrg_couple_places_state_v1';
 
-// Limpia emojis residuales de etiquetas heredadas para mantener una tipografía limpia
-const stripLegacyEmoji = (value: string): string =>
-  value
-    .replace(
-      /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE0F}]/gu,
-      ''
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
+import {
+  DEFAULT_SPECIAL_PLACES,
+  DEFAULT_HOME_STATE,
+  DEFAULT_MOVIES_STATE,
+  ChessPiece,
+  BattleshipShip,
+  BATTLESHIP_FLEET_TEMPLATE,
+  createRandomBattleshipFleet,
+  GameScoreItem,
+  GameScoreBreakdown,
+  WeeklyChampionSummary,
+  GamesLeaderboard,
+  UNIFIED_GAME_REWARDS,
+  getWeeklyResetKey,
+  getDaysRemainingInWeek,
+  createDefaultGameScoreItem,
+  createDefaultBreakdown,
+  SudokuSessionState,
+  GamesState,
+  createInitialChessBoard,
+  DEFAULT_GAMES_STATE,
+} from './sync/syncDefaults';
 
-export const DEFAULT_SPECIAL_PLACES: SpecialPlace[] = [
-  {
-    id: 'place-1792771302670',
-    title: 'Primer beso 💜',
-    category: 'Primera Vez',
-    address: '20.51399, -100.82658',
-    date: '2026-10-23',
-    notes:
-      'Desde este día, supe que quería estar contigo el resto de mi vida, sin importar qué pasara.',
-    rating: 5,
-    latitude: 20.513986925980635,
-    longitude: -100.8265775063644,
-    mapX: 50,
-    mapY: 50,
-    addedBy: 'Javier',
-    favorite: true,
-  },
-];
-
-export const DEFAULT_HOME_STATE: HomeState = {
-  anniversaryDate: '2024-02-14',
-  nextEventTitle: '',
-  nextEventDate: '',
-  nextEventTime: '',
-  nextEventUpdatedAt: '1970-01-01T00:00:00.000Z',
-  streakCount: 1,
-  lastInteractionDate: '1970-01-01',
-  moods: {
-    Javier: {
-      emoji: 'Enamorado/a',
-      status: '',
-      song: '',
-      updatedAt: '1970-01-01T00:00:00.000Z',
-    },
-    Karla: {
-      emoji: 'Enamorado/a',
-      status: '',
-      song: '',
-      updatedAt: '1970-01-01T00:00:00.000Z',
-    },
-  },
-  stickyNote: {
-    author: 'Javier',
-    text: '',
-    updatedAt: '1970-01-01T00:00:00.000Z',
-  },
-  loveReasons: [],
-  voiceNotes: [],
-  timeCapsules: [],
-  couplePet: {
-    name: 'Pochito',
-    happiness: 100,
-    xp: 0,
-    level: 1,
-    heartsFedTotal: 0,
-    heartsFedKarla: 0,
-    heartsFedJavier: 0,
-    lastFedAt: '1970-01-01T00:00:00.000Z',
-    lastFedBy: 'Javier',
-  },
-  partnerProfiles: {
-    Karla: {
-      id: 'Karla',
-      displayName: 'Karlita',
-      avatarUri: null,
-      updatedAt: '1970-01-01T00:00:00.000Z',
-    },
-    Javier: {
-      id: 'Javier',
-      displayName: 'Javier',
-      avatarUri: null,
-      updatedAt: '1970-01-01T00:00:00.000Z',
-    },
-  },
+export {
+  DEFAULT_SPECIAL_PLACES,
+  DEFAULT_HOME_STATE,
+  DEFAULT_MOVIES_STATE,
+  DEFAULT_PLACES_STATE,
+  BATTLESHIP_FLEET_TEMPLATE,
+  createRandomBattleshipFleet,
+  UNIFIED_GAME_REWARDS,
+  getWeeklyResetKey,
+  getDaysRemainingInWeek,
+  createDefaultGameScoreItem,
+  createDefaultBreakdown,
+  createInitialChessBoard,
+  DEFAULT_GAMES_STATE,
+  normalizeHomeState,
+  mergeHomeStates,
+  normalizeMoviesState,
+  mergeMoviesStates,
+  normalizePlacesState,
+  mergeSpecialPlaces,
+  sealHiddenData,
+  unsealHiddenData,
+  sealGamesPayloadForNetwork,
 };
 
-export const DEFAULT_MOVIES_STATE: MoviesAndPlansState = {
-  movies: [],
-  bucketList: [],
-  foodOptions: [
-    'Taquitos',
-    'Sushi',
-    'Pizza en pijama',
-    'Hamburguesas y papas',
-    'Alitas y Boneless',
-    'Cafecito y Postre',
-    'Cine con Nachos y Palomitas',
-    'Ida por helado',
-  ],
+export type {
+  ChessPiece,
+  BattleshipShip,
+  GameScoreItem,
+  GameScoreBreakdown,
+  WeeklyChampionSummary,
+  GamesLeaderboard,
+  SudokuSessionState,
+  GamesState,
+  SpecialPlacesState,
 };
-
-export interface ChessPiece {
-  type: 'p' | 'r' | 'n' | 'b' | 'q' | 'k';
-  color: 'w' | 'b'; // 'w' = Karlita, 'b' = Javier
-}
-
-export interface BattleshipShip {
-  id: string;
-  name: string;
-  size: number;
-  orientation: 'H' | 'V';
-  cells: number[]; // Índices 0..99 en cuadrícula naval oficial 10x10
-}
-
-export const BATTLESHIP_FLEET_TEMPLATE: Array<{ id: string; name: string; size: number }> = [
-  { id: 'carrier', name: 'Portaaviones', size: 5 },
-  { id: 'battleship', name: 'Acorazado', size: 4 },
-  { id: 'cruiser', name: 'Crucero', size: 3 },
-  { id: 'submarine', name: 'Submarino', size: 3 },
-  { id: 'destroyer', name: 'Destructor', size: 2 },
-];
-
-export const createRandomBattleshipFleet = (): BattleshipShip[] => {
-  const occupied = new Set<number>();
-  const fleet: BattleshipShip[] = [];
-
-  for (const spec of BATTLESHIP_FLEET_TEMPLATE) {
-    let placed = false;
-    let attempts = 0;
-    while (!placed && attempts < 300) {
-      attempts++;
-      const horizontal = Math.random() < 0.5;
-      const maxR = horizontal ? 10 : 10 - spec.size + 1;
-      const maxC = horizontal ? 10 - spec.size + 1 : 10;
-      const r = Math.floor(Math.random() * maxR);
-      const c = Math.floor(Math.random() * maxC);
-
-      const candidate: number[] = [];
-      let collision = false;
-      for (let i = 0; i < spec.size; i++) {
-        const nr = horizontal ? r : r + i;
-        const nc = horizontal ? c + i : c;
-        const idx = nr * 10 + nc;
-        if (nr < 0 || nr >= 10 || nc < 0 || nc >= 10 || idx < 0 || idx >= 100 || occupied.has(idx)) {
-          collision = true;
-          break;
-        }
-        candidate.push(idx);
-      }
-
-      if (!collision) {
-        candidate.forEach((idx) => occupied.add(idx));
-        fleet.push({
-          id: spec.id,
-          name: spec.name,
-          size: spec.size,
-          orientation: horizontal ? 'H' : 'V',
-          cells: candidate,
-        });
-        placed = true;
-      }
-    }
-  }
-  return fleet;
-};
-
-export interface GameScoreItem {
-  winsKarla: number;
-  winsJavier: number;
-  pointsKarla: number;
-  pointsJavier: number;
-  trophiesKarla: number;
-  trophiesJavier: number;
-}
-
-export interface GameScoreBreakdown {
-  tictactoe: GameScoreItem;
-  sudoku: GameScoreItem;
-  chess: GameScoreItem;
-  hangman: GameScoreItem;
-  battleship: GameScoreItem;
-  drawguess: GameScoreItem;
-  domino: GameScoreItem;
-  uno: GameScoreItem;
-}
-
-export interface WeeklyChampionSummary {
-  weekKey: string;
-  winner: UserProfile | 'Empate';
-  pointsKarla: number;
-  pointsJavier: number;
-  trophiesKarla: number;
-  trophiesJavier: number;
-}
-
-export interface GamesLeaderboard {
-  pointsKarla: number;
-  pointsJavier: number;
-  trophiesKarla: number;
-  trophiesJavier: number;
-  weekKey: string;
-  breakdown: GameScoreBreakdown;
-  lastWeekSummary?: WeeklyChampionSummary | null;
-}
-
-export const UNIFIED_GAME_REWARDS = {
-  POINTS_PER_WIN: 100,
-  TROPHIES_PER_WIN: 1,
-  POINTS_PER_TIE: 30,
-  TROPHIES_PER_TIE: 0,
-} as const;
-
-export function getWeeklyResetKey(d: Date = new Date()): string {
-  const target = new Date(d.getTime());
-  const dayNr = (target.getDay() + 6) % 7; // Monday = 0, Sunday = 6
-  target.setDate(target.getDate() - dayNr + 3);
-  const firstThursday = target.valueOf();
-  target.setMonth(0, 1);
-  if (target.getDay() !== 4) {
-    target.setMonth(0, 1 + ((4 - target.getDay()) + 7) % 7);
-  }
-  const weekNumber = 1 + Math.ceil((firstThursday - target.valueOf()) / 604800000);
-  const year = new Date(firstThursday).getFullYear();
-  return `${year}-W${String(weekNumber).padStart(2, '0')}`;
-}
-
-export function getDaysRemainingInWeek(d: Date = new Date()): number {
-  const day = d.getDay();
-  if (day === 0) return 0;
-  return 7 - day;
-}
-
-export const createDefaultGameScoreItem = (): GameScoreItem => ({
-  winsKarla: 0,
-  winsJavier: 0,
-  pointsKarla: 0,
-  pointsJavier: 0,
-  trophiesKarla: 0,
-  trophiesJavier: 0,
-});
-
-export const createDefaultBreakdown = (): GameScoreBreakdown => ({
-  tictactoe: createDefaultGameScoreItem(),
-  sudoku: createDefaultGameScoreItem(),
-  chess: createDefaultGameScoreItem(),
-  hangman: createDefaultGameScoreItem(),
-  battleship: createDefaultGameScoreItem(),
-  drawguess: createDefaultGameScoreItem(),
-  domino: createDefaultGameScoreItem(),
-  uno: createDefaultGameScoreItem(),
-});
-
-export interface SudokuSessionState {
-  sessionId: string;
-  difficulty: 'easy' | 'medium' | 'hard';
-  board: number[][];
-  fixed: boolean[][];
-  solution: number[][];
-  notes: Record<string, number[]>;
-  score: number;
-  mistakes: number;
-  completed: boolean;
-  completedBy?: UserProfile | null;
-  placedBy?: Record<string, UserProfile>;
-  updatedAt?: number;
-  version?: number;
-}
-
-export interface GamesState {
-  leaderboard: GamesLeaderboard;
-  ticTacToe: {
-    board: Array<'Javier' | 'Karla' | null>;
-    winningLine: number[] | null;
-    turn: UserProfile;
-    winner: UserProfile | 'Empate' | null;
-    scoreJavier: number;
-    scoreKarla: number;
-    round: number;
-    infiniteMode?: boolean;
-    moveOrder?: number[];
-    updatedAt?: number;
-    version?: number;
-  };
-  sudoku: {
-    bestScoreKarla: number;
-    bestScoreJavier: number;
-    completedCount: number;
-    session?: SudokuSessionState | null;
-  };
-  hangman: {
-    roundId?: string;
-    word: string;
-    hint: string;
-    category: string;
-    author: string;
-    isPartnerChallenge: boolean;
-    guessed: string[];
-    status: 'playing' | 'won' | 'lost';
-    winner?: UserProfile | null;
-    scoreJavier: number;
-    scoreKarla: number;
-    streak: number;
-    hintUsed?: boolean;
-    updatedAt?: number;
-    version?: number;
-  };
-  chess: {
-    matchId?: string;
-    board: Array<Array<ChessPiece | null>>;
-    turn: 'w' | 'b';
-    capturedByW: string[];
-    capturedByB: string[];
-    lastMove: { from: [number, number]; to: [number, number] } | null;
-    winner: 'w' | 'b' | null;
-    winsKarla: number;
-    winsJavier: number;
-    moveHistory?: string[];
-    updatedAt?: number;
-    version?: number;
-  };
-  battleship: {
-    matchId?: string;
-    phase: 'idle' | 'invited' | 'setup' | 'battle' | 'finished';
-    invitedBy: UserProfile | null;
-    lastUpdatedBy?: UserProfile | null;
-    readyKarla: boolean;
-    readyJavier: boolean;
-    fleetKarla: BattleshipShip[];
-    fleetJavier: BattleshipShip[];
-    shotsByKarla: number[]; // Disparos de Karlita hacia el mar 10x10 de Javier
-    shotsByJavier: number[]; // Disparos de Javier hacia el mar 10x10 de Karlita
-    turn: UserProfile;
-    lastShot: {
-      shooter: UserProfile;
-      cell: number;
-      hit: boolean;
-      sunkShipName?: string;
-    } | null;
-    winner: UserProfile | null;
-    winsKarla: number;
-    winsJavier: number;
-    updatedAt?: number;
-    version?: number;
-  };
-  drawGuess: DrawGuessState;
-  domino: DominoState;
-  uno: UnoState;
-}
-
-export const createInitialChessBoard = (): Array<Array<ChessPiece | null>> => {
-  const backRow = (color: 'w' | 'b'): ChessPiece[] => [
-    { type: 'r', color },
-    { type: 'n', color },
-    { type: 'b', color },
-    { type: 'q', color },
-    { type: 'k', color },
-    { type: 'b', color },
-    { type: 'n', color },
-    { type: 'r', color },
-  ];
-  const pawnRow = (color: 'w' | 'b'): ChessPiece[] =>
-    Array.from({ length: 8 }, () => ({ type: 'p', color }));
-  const emptyRow = (): Array<ChessPiece | null> => Array.from({ length: 8 }, () => null);
-
-  return [
-    backRow('b'),
-    pawnRow('b'),
-    emptyRow(),
-    emptyRow(),
-    emptyRow(),
-    emptyRow(),
-    pawnRow('w'),
-    backRow('w'),
-  ];
-};
-
-export const DEFAULT_GAMES_STATE: GamesState = {
-  leaderboard: {
-    pointsKarla: 0,
-    pointsJavier: 0,
-    trophiesKarla: 0,
-    trophiesJavier: 0,
-    weekKey: getWeeklyResetKey(),
-    breakdown: createDefaultBreakdown(),
-    lastWeekSummary: null,
-  },
-  ticTacToe: {
-    board: Array(9).fill(null),
-    winningLine: null,
-    turn: 'Karla',
-    winner: null,
-    scoreJavier: 0,
-    scoreKarla: 0,
-    round: 1,
-    updatedAt: 0,
-    version: 0,
-  },
-  sudoku: {
-    bestScoreKarla: 0,
-    bestScoreJavier: 0,
-    completedCount: 0,
-    session: null,
-  },
-  hangman: {
-    roundId: 'hm_initial',
-    word: 'GUITARRA',
-    hint: 'Instrumento musical de seis cuerdas con caja de resonancia',
-    category: 'Objetos',
-    author: 'Juego Normal',
-    isPartnerChallenge: false,
-    guessed: [],
-    status: 'playing',
-    winner: null,
-    scoreJavier: 0,
-    scoreKarla: 0,
-    streak: 0,
-    updatedAt: 0,
-    version: 0,
-  },
-  chess: {
-    matchId: 'chess_initial',
-    board: createInitialChessBoard(),
-    turn: 'w',
-    capturedByW: [],
-    capturedByB: [],
-    lastMove: null,
-    winner: null,
-    winsKarla: 0,
-    winsJavier: 0,
-    updatedAt: 0,
-    version: 0,
-  },
-  battleship: {
-    matchId: 'bs_initial',
-    phase: 'idle',
-    invitedBy: null,
-    readyKarla: false,
-    readyJavier: false,
-    fleetKarla: createRandomBattleshipFleet(),
-    fleetJavier: createRandomBattleshipFleet(),
-    shotsByKarla: [],
-    shotsByJavier: [],
-    turn: 'Karla',
-    lastShot: null,
-    winner: null,
-    winsKarla: 0,
-    winsJavier: 0,
-    updatedAt: 0,
-    version: 0,
-  },
-  drawGuess: {
-    phase: 'idle',
-    currentRound: 1,
-    drawer: 'Karla',
-    guesser: 'Javier',
-    wordChoices: null,
-    selectedWord: null,
-    selectedWordDifficulty: null,
-    selectedWordCategory: null,
-    wordLength: 0,
-    roundDeadline: null,
-    isPaused: false,
-    pausedSecondsRemaining: null,
-    lastActiveTimestamp: null,
-    strokes: [],
-    attempts: [],
-    revealedIndices: [],
-    usedHint: false,
-    roundPoints: 0,
-    scoreKarla: 0,
-    scoreJavier: 0,
-    guesserScoreKarla: 0,
-    guesserScoreJavier: 0,
-    correctGuessesKarla: 0,
-    correctGuessesJavier: 0,
-    totalGuessTimeKarla: 0,
-    totalGuessTimeJavier: 0,
-    usedWords: [],
-    roundsHistory: [],
-    winner: null,
-    winsKarla: 0,
-    winsJavier: 0,
-  },
-  domino: {
-    phase: 'idle',
-    board: [],
-    openLeft: null,
-    openRight: null,
-    handKarla: [],
-    handJavier: [],
-    boneyard: [],
-    turn: 'Karla',
-    winner: null,
-    winsKarla: 0,
-    winsJavier: 0,
-    consecutivePasses: 0,
-    lastAction: null,
-  },
-  uno: {
-    phase: 'idle',
-    deck: [],
-    discardPile: [],
-    currentCard: { id: 'red-7-init', color: 'red', value: '7' },
-    currentColor: 'red',
-    handKarla: [],
-    handJavier: [],
-    turn: 'Karla',
-    calledUnoKarla: false,
-    calledUnoJavier: false,
-    winner: null,
-    winsKarla: 0,
-    winsJavier: 0,
-    lastAction: null,
-  },
-};
-
-function normalizeHomeState(state: HomeState): HomeState {
-  const safeMoods = {
-    ...DEFAULT_HOME_STATE.moods,
-    ...(state.moods || {}),
-  };
-  return {
-    ...DEFAULT_HOME_STATE,
-    ...state,
-    nextEventTitle: stripLegacyEmoji(
-      sanitizeInput(state.nextEventTitle || DEFAULT_HOME_STATE.nextEventTitle, 100)
-    ),
-    nextEventDate: sanitizeInput(state.nextEventDate || '', 20),
-    nextEventTime: sanitizeInput(state.nextEventTime || '', 10),
-    nextEventUpdatedAt: state.nextEventUpdatedAt || '1970-01-01T00:00:00.000Z',
-    moods: {
-      Javier: {
-        ...DEFAULT_HOME_STATE.moods.Javier,
-        ...(safeMoods.Javier || {}),
-        feeling: safeMoods.Javier?.feeling,
-        emoji: sanitizeInput(safeMoods.Javier?.emoji || DEFAULT_HOME_STATE.moods.Javier.emoji, 40),
-        status: sanitizeInput(safeMoods.Javier?.status || '', 120),
-        song: sanitizeInput(safeMoods.Javier?.song || '', 80),
-        updatedAt: safeMoods.Javier?.updatedAt || DEFAULT_HOME_STATE.moods.Javier.updatedAt,
-      },
-      Karla: {
-        ...DEFAULT_HOME_STATE.moods.Karla,
-        ...(safeMoods.Karla || {}),
-        feeling: safeMoods.Karla?.feeling,
-        emoji: sanitizeInput(safeMoods.Karla?.emoji || DEFAULT_HOME_STATE.moods.Karla.emoji, 40),
-        status: sanitizeInput(safeMoods.Karla?.status || '', 120),
-        song: sanitizeInput(safeMoods.Karla?.song || '', 80),
-        updatedAt: safeMoods.Karla?.updatedAt || DEFAULT_HOME_STATE.moods.Karla.updatedAt,
-      },
-    },
-    stickyNote: {
-      author: state.stickyNote?.author === 'Karla' ? 'Karla' : 'Javier',
-      text: sanitizeInput(state.stickyNote?.text || '', 500),
-      updatedAt: state.stickyNote?.updatedAt || '1970-01-01T00:00:00.000Z',
-    },
-    loveReasons: Array.isArray(state.loveReasons)
-      ? state.loveReasons.slice(-60).map((r) => ({
-          ...r,
-          text: sanitizeInput(r.text || '', 300),
-        }))
-      : DEFAULT_HOME_STATE.loveReasons,
-    voiceNotes: Array.isArray(state.voiceNotes)
-      ? state.voiceNotes.slice(0, 20)
-      : DEFAULT_HOME_STATE.voiceNotes,
-    timeCapsules: Array.isArray(state.timeCapsules)
-      ? state.timeCapsules.slice(0, 30)
-      : DEFAULT_HOME_STATE.timeCapsules,
-    quickNotes: Array.isArray(state.quickNotes)
-      ? state.quickNotes.slice(-25)
-      : undefined,
-    letterExtras: state.letterExtras
-      ? Object.fromEntries(
-          Object.entries(state.letterExtras)
-            .slice(-40)
-            .map(([k, v]) => [
-              k,
-              {
-                ...v,
-                photoUrl: v?.photoUrl && !v.photoUrl.startsWith('data:') ? v.photoUrl : undefined,
-              },
-            ])
-        )
-      : undefined,
-    todaySong: state.todaySong
-      ? {
-          ...state.todaySong,
-          title: sanitizeInput(state.todaySong.title || '', 120),
-          artist: sanitizeInput(state.todaySong.artist || '', 120),
-          dedication: state.todaySong.dedication
-            ? sanitizeInput(state.todaySong.dedication, 300)
-            : undefined,
-          url:
-            state.todaySong.url && /^https?:\/\//i.test(state.todaySong.url.trim())
-              ? state.todaySong.url.trim()
-              : undefined,
-        }
-      : undefined,
-    couplePet: {
-      ...DEFAULT_HOME_STATE.couplePet!,
-      ...(state.couplePet || {}),
-      name: sanitizeInput(state.couplePet?.name || 'Pochito', 24) || 'Pochito',
-      heartsFedTotal: Number(state.couplePet?.heartsFedTotal) || 0,
-      heartsFedKarla: Number(state.couplePet?.heartsFedKarla) || 0,
-      heartsFedJavier: Number(state.couplePet?.heartsFedJavier) || 0,
-    },
-    partnerProfiles: {
-      Karla: {
-        id: 'Karla',
-        displayName:
-          sanitizeInput(state.partnerProfiles?.Karla?.displayName || 'Karlita', 24) || 'Karlita',
-        avatarUri: state.partnerProfiles?.Karla?.avatarUri ?? null,
-        updatedAt: state.partnerProfiles?.Karla?.updatedAt,
-      },
-      Javier: {
-        id: 'Javier',
-        displayName:
-          sanitizeInput(state.partnerProfiles?.Javier?.displayName || 'Javier', 24) || 'Javier',
-        avatarUri: state.partnerProfiles?.Javier?.avatarUri ?? null,
-        updatedAt: state.partnerProfiles?.Javier?.updatedAt,
-      },
-    },
-  };
-}
-
-function isDefaultUntouchedMood(m?: { emoji?: string; status?: string; feeling?: string; song?: string; updatedAt?: string }): boolean {
-  if (!m) return true;
-  if (m.updatedAt && m.updatedAt !== '1970-01-01T00:00:00.000Z') {
-    return false;
-  }
-  return !m.status?.trim() && !m.feeling && !m.song?.trim() && (!m.emoji || m.emoji === 'Enamorado/a');
-}
-
-function pickBestMood<T extends { emoji: string; status: string; feeling?: string; song?: string; updatedAt: string }>(
-  baseMood: T,
-  incMood: T
-): T {
-  const baseIsDefault = isDefaultUntouchedMood(baseMood);
-  const incIsDefault = isDefaultUntouchedMood(incMood);
-
-  // Nunca permitir que un estado default vacío sobreescriba un estado de ánimo real personalizado
-  if (incIsDefault && !baseIsDefault) return baseMood;
-  if (baseIsDefault && !incIsDefault) return incMood;
-
-  const baseTime = new Date(baseMood.updatedAt || 0).getTime();
-  const incTime = new Date(incMood.updatedAt || 0).getTime();
-  return incTime >= baseTime ? incMood : baseMood;
-}
-
-export function mergeHomeStates(base: HomeState, incoming: HomeState): HomeState {
-  const normBase = normalizeHomeState(base);
-  const normIncoming = normalizeHomeState(incoming);
-
-  // Preservar fecha de aniversario personalizada (el default '2024-02-14' nunca pisa una fecha real)
-  const anniversaryDate =
-    normIncoming.anniversaryDate && normIncoming.anniversaryDate !== DEFAULT_HOME_STATE.anniversaryDate
-      ? normIncoming.anniversaryDate
-      : normBase.anniversaryDate || DEFAULT_HOME_STATE.anniversaryDate;
-
-  // Preservar próximo evento agendado usando timestamp cuando exista
-  const nextEventBaseTime = new Date(normBase.nextEventUpdatedAt || 0).getTime();
-  const nextEventIncTime = new Date(normIncoming.nextEventUpdatedAt || 0).getTime();
-  let nextEventSource = normIncoming;
-  if (nextEventBaseTime > 0 || nextEventIncTime > 0) {
-    nextEventSource = nextEventIncTime >= nextEventBaseTime ? normIncoming : normBase;
-  } else {
-    nextEventSource = normIncoming.nextEventDate?.trim()
-      ? normIncoming
-      : normBase.nextEventDate?.trim()
-      ? normBase
-      : normIncoming;
-  }
-  const nextEventTitle = nextEventSource.nextEventTitle || '';
-  const nextEventDate = nextEventSource.nextEventDate || '';
-  const nextEventTime = nextEventSource.nextEventTime || '';
-  const nextEventUpdatedAt =
-    nextEventSource.nextEventUpdatedAt || '1970-01-01T00:00:00.000Z';
-
-  // Notita fija: una notita vacía por defecto nunca pisa una notita con texto real
-  const stickyBaseHasText = Boolean(normBase.stickyNote?.text?.trim());
-  const stickyIncHasText = Boolean(normIncoming.stickyNote?.text?.trim());
-  const stickyBaseTime = new Date(normBase.stickyNote?.updatedAt || 0).getTime();
-  const stickyIncTime = new Date(normIncoming.stickyNote?.updatedAt || 0).getTime();
-  const stickyNote =
-    stickyIncHasText && !stickyBaseHasText
-      ? normIncoming.stickyNote
-      : !stickyIncHasText && stickyBaseHasText
-      ? normBase.stickyNote
-      : stickyIncTime >= stickyBaseTime
-      ? normIncoming.stickyNote
-      : normBase.stickyNote;
-
-  // Razones para amar: unión por ID sin perder ninguna
-  const reasonsMap = new Map<string, LoveReason>();
-  (normBase.loveReasons || []).forEach((r) => reasonsMap.set(r.id, r));
-  (normIncoming.loveReasons || []).forEach((r) => reasonsMap.set(r.id, r));
-
-  // Notas de voz: unión por ID sin perder ninguna
-  const voiceMap = new Map<string, VoiceNoteData>();
-  (normBase.voiceNotes || []).forEach((v) => voiceMap.set(v.id, v));
-  (normIncoming.voiceNotes || []).forEach((v) => voiceMap.set(v.id, v));
-
-  // Cápsulas de tiempo: unión por ID sin perder ninguna
-  const capsulesMap = new Map<string, TimeCapsuleItem>();
-  (normBase.timeCapsules || []).forEach((c) => capsulesMap.set(c.id, c));
-  (normIncoming.timeCapsules || []).forEach((c) => capsulesMap.set(c.id, c));
-
-  // Mascota de pareja Pochito: retener mayor nivel, xp, corazones y accesorios
-  const basePet = normBase.couplePet || DEFAULT_HOME_STATE.couplePet!;
-  const incPet = normIncoming.couplePet || DEFAULT_HOME_STATE.couplePet!;
-  const unlockedAccs = Array.from(
-    new Set([
-      ...(basePet.unlockedAccessories || ['none']),
-      ...(incPet.unlockedAccessories || ['none']),
-    ])
-  );
-
-  const basePetTime = new Date(basePet.lastFedAt || 0).getTime();
-  const incPetTime = new Date(incPet.lastFedAt || 0).getTime();
-  const isIncPetDefault =
-    incPetTime <= 0 &&
-    (incPet.heartsFedTotal || 0) === 0 &&
-    (incPet.level || 1) === 1 &&
-    (!incPet.accessory || incPet.accessory === 'none') &&
-    (!incPet.name || incPet.name === 'Pochito');
-
-  const couplePet = {
-    name: !isIncPetDefault && incPetTime >= basePetTime
-      ? (incPet.name || basePet.name || 'Pochito')
-      : (basePet.name !== 'Pochito' ? basePet.name : (incPet.name || 'Pochito')),
-    level: Math.max(basePet.level || 1, incPet.level || 1),
-    xp: Math.max(basePet.xp || 0, incPet.xp || 0),
-    happiness: Math.max(basePet.happiness || 50, incPet.happiness || 50),
-    heartsFedTotal: Math.max(basePet.heartsFedTotal || 0, incPet.heartsFedTotal || 0),
-    heartsFedKarla: Math.max(basePet.heartsFedKarla || 0, incPet.heartsFedKarla || 0),
-    heartsFedJavier: Math.max(basePet.heartsFedJavier || 0, incPet.heartsFedJavier || 0),
-    lastFedAt: incPetTime >= basePetTime ? incPet.lastFedAt : basePet.lastFedAt,
-    lastFedBy: incPetTime >= basePetTime ? (incPet.lastFedBy || basePet.lastFedBy) : (basePet.lastFedBy || incPet.lastFedBy),
-    accessory: !isIncPetDefault && incPetTime >= basePetTime
-      ? (incPet.accessory || basePet.accessory || 'none')
-      : (basePet.accessory && basePet.accessory !== 'none' ? basePet.accessory : (incPet.accessory || 'none')),
-    unlockedAccessories: unlockedAccs,
-  };
-
-  // Perfiles de pareja: conservar avatares y nombres según timestamp individual de cada uno
-  const karlaProfileBaseTime = new Date(normBase.partnerProfiles?.Karla?.updatedAt || 0).getTime();
-  const karlaProfileIncTime = new Date(normIncoming.partnerProfiles?.Karla?.updatedAt || 0).getTime();
-  const javierProfileBaseTime = new Date(normBase.partnerProfiles?.Javier?.updatedAt || 0).getTime();
-  const javierProfileIncTime = new Date(normIncoming.partnerProfiles?.Javier?.updatedAt || 0).getTime();
-
-  // Si incoming es más reciente o igual, gana incoming para Karla; si no, base
-  const karlaWinner =
-    karlaProfileIncTime >= karlaProfileBaseTime
-      ? normIncoming.partnerProfiles?.Karla || normBase.partnerProfiles?.Karla
-      : normBase.partnerProfiles?.Karla || normIncoming.partnerProfiles?.Karla;
-
-  // Si incoming es más reciente o igual, gana incoming para Javier; si no, base
-  const javierWinner =
-    javierProfileIncTime >= javierProfileBaseTime
-      ? normIncoming.partnerProfiles?.Javier || normBase.partnerProfiles?.Javier
-      : normBase.partnerProfiles?.Javier || normIncoming.partnerProfiles?.Javier;
-
-  // Si ambos timestamps eran 0 (datos legados sin updatedAt):
-  // conservar el avatar no nulo para evitar regresión
-  const karlaAvatar =
-    karlaProfileIncTime !== 0 || karlaProfileBaseTime !== 0
-      ? (karlaWinner?.avatarUri ?? null)
-      : (normIncoming.partnerProfiles?.Karla?.avatarUri ||
-         normBase.partnerProfiles?.Karla?.avatarUri ||
-         null);
-
-  const javierAvatar =
-    javierProfileIncTime !== 0 || javierProfileBaseTime !== 0
-      ? (javierWinner?.avatarUri ?? null)
-      : (normIncoming.partnerProfiles?.Javier?.avatarUri ||
-         normBase.partnerProfiles?.Javier?.avatarUri ||
-         null);
-
-  const partnerProfiles = {
-    Karla: {
-      id: 'Karla' as const,
-      displayName: karlaWinner?.displayName?.trim() || 'Karlita',
-      avatarUri: karlaAvatar,
-      updatedAt:
-        karlaWinner?.updatedAt ||
-        (karlaProfileIncTime >= karlaProfileBaseTime
-          ? normIncoming.partnerProfiles?.Karla?.updatedAt
-          : normBase.partnerProfiles?.Karla?.updatedAt),
-    },
-    Javier: {
-      id: 'Javier' as const,
-      displayName: javierWinner?.displayName?.trim() || 'Javier',
-      avatarUri: javierAvatar,
-      updatedAt:
-        javierWinner?.updatedAt ||
-        (javierProfileIncTime >= javierProfileBaseTime
-          ? normIncoming.partnerProfiles?.Javier?.updatedAt
-          : normBase.partnerProfiles?.Javier?.updatedAt),
-    },
-  };
-
-  // Notitas rápidas: unión por ID ordenadas por fecha
-  const quickMap = new Map<string, QuickNoteMessage>();
-  (normBase.quickNotes || []).forEach((n) => quickMap.set(n.id, n));
-  (normIncoming.quickNotes || []).forEach((n) => quickMap.set(n.id, n));
-  const quickNotes = Array.from(quickMap.values())
-    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-    .slice(-50);
-
-  // Canción de hoy: más reciente
-  const songBaseTime = new Date(normBase.todaySong?.updatedAt || 0).getTime();
-  const songIncTime = new Date(normIncoming.todaySong?.updatedAt || 0).getTime();
-  const todaySong =
-    songIncTime >= songBaseTime
-      ? normIncoming.todaySong
-      : (normBase.todaySong || normIncoming.todaySong);
-
-  return {
-    ...normBase,
-    ...normIncoming,
-    anniversaryDate,
-    nextEventTitle,
-    nextEventDate,
-    nextEventTime,
-    nextEventUpdatedAt,
-    streakCount: Math.max(normBase.streakCount || 1, normIncoming.streakCount || 1),
-    lastInteractionDate:
-      normIncoming.lastInteractionDate && normIncoming.lastInteractionDate > normBase.lastInteractionDate
-        ? normIncoming.lastInteractionDate
-        : (normBase.lastInteractionDate || '1970-01-01'),
-    moods: {
-      Javier: pickBestMood(normBase.moods.Javier, normIncoming.moods.Javier),
-      Karla: pickBestMood(normBase.moods.Karla, normIncoming.moods.Karla),
-    },
-    stickyNote,
-    loveReasons: Array.from(reasonsMap.values()).filter(
-      (item) => !(normBase.deletedIds || []).includes(item.id) && !(normIncoming.deletedIds || []).includes(item.id)
-    ),
-    voiceNotes: Array.from(voiceMap.values()).filter(
-      (item) => !(normBase.deletedIds || []).includes(item.id) && !(normIncoming.deletedIds || []).includes(item.id)
-    ),
-    timeCapsules: Array.from(capsulesMap.values()).filter(
-      (item) => !(normBase.deletedIds || []).includes(item.id) && !(normIncoming.deletedIds || []).includes(item.id)
-    ),
-    deletedIds: Array.from(new Set([...(normBase.deletedIds || []), ...(normIncoming.deletedIds || [])])).slice(-200),
-    couplePet,
-    partnerProfiles,
-    pushTokens: {
-      ...(normBase.pushTokens || {}),
-      ...(normIncoming.pushTokens || {}),
-    },
-    quickNotes,
-    todaySong,
-    letterExtras: (() => {
-      const mergedExtras: Record<string, LetterExtraData> = {
-        ...(normBase.letterExtras || {}),
-      };
-      for (const [msgId, incExtra] of Object.entries(normIncoming.letterExtras || {})) {
-        const existing = mergedExtras[msgId];
-        if (!existing) {
-          mergedExtras[msgId] = incExtra;
-        } else {
-          const baseT = new Date(existing.updatedAt || 0).getTime();
-          const incT = new Date(incExtra.updatedAt || 0).getTime();
-          const winner = incT >= baseT ? incExtra : existing;
-          const older = incT >= baseT ? existing : incExtra;
-          const rawPhoto = winner.photoUrl || older.photoUrl;
-          mergedExtras[msgId] = {
-            ...older,
-            ...winner,
-            photoUrl: rawPhoto && !rawPhoto.startsWith('data:') ? rawPhoto : undefined,
-            reaction: winner.reaction || older.reaction,
-            replyText: winner.replyText || older.replyText,
-            repliedBy: winner.repliedBy || older.repliedBy,
-          };
-        }
-      }
-      return mergedExtras;
-    })(),
-  };
-}
-
-export function mergeMoviesStates(
-  base: MoviesAndPlansState,
-  incoming: MoviesAndPlansState
-): MoviesAndPlansState {
-  const normBase = normalizeMoviesState(base);
-  const normIncoming = normalizeMoviesState(incoming);
-
-  // Unir películas por ID sin perder ninguna calificación ni notas
-  const moviesMap = new Map<string, MovieItem>();
-  normBase.movies.forEach((m) => moviesMap.set(m.id, m));
-  normIncoming.movies.forEach((m) => {
-    if (moviesMap.has(m.id)) {
-      const existing = moviesMap.get(m.id)!;
-      moviesMap.set(m.id, {
-        ...existing,
-        ...m,
-        watched: existing.watched || m.watched,
-        ratingJavier: m.ratingJavier ?? existing.ratingJavier,
-        ratingKarla: m.ratingKarla ?? existing.ratingKarla,
-        notes: m.notes || existing.notes,
-      });
-    } else {
-      moviesMap.set(m.id, m);
-    }
-  });
-
-  // Unir bucket list por ID sin perder ítems completados
-  const bucketMap = new Map<string, BucketItem>();
-  normBase.bucketList.forEach((b) => bucketMap.set(b.id, b));
-  normIncoming.bucketList.forEach((b) => {
-    if (bucketMap.has(b.id)) {
-      const existing = bucketMap.get(b.id)!;
-      bucketMap.set(b.id, {
-        ...existing,
-        ...b,
-        completed: existing.completed || b.completed,
-      });
-    } else {
-      bucketMap.set(b.id, b);
-    }
-  });
-
-  // Unir opciones de comida personalizadas
-  const foods = Array.from(
-    new Set([...normBase.foodOptions, ...normIncoming.foodOptions])
-  );
-
-  const deletedMovies = new Set([...(normBase.deletedIds || []), ...(normIncoming.deletedIds || [])]);
-  return {
-    movies: Array.from(moviesMap.values()).filter((m) => !deletedMovies.has(m.id)),
-    bucketList: Array.from(bucketMap.values()).filter((b) => !deletedMovies.has(b.id)),
-    foodOptions: foods.length > 0 ? foods : DEFAULT_MOVIES_STATE.foodOptions,
-    deletedIds: Array.from(deletedMovies).slice(-200),
-  };
-}
-
-export function mergeSpecialPlaces(
-  base: SpecialPlacesState,
-  incoming: SpecialPlacesState
-): SpecialPlacesState {
-  const normBase = normalizePlacesState(base);
-  const normIncoming = normalizePlacesState(incoming);
-
-  const placesMap = new Map<string, SpecialPlace>();
-  normBase.places.forEach((p) => placesMap.set(p.id, p));
-  normIncoming.places.forEach((p) => {
-    if (placesMap.has(p.id)) {
-      const existing = placesMap.get(p.id)!;
-      placesMap.set(p.id, {
-        ...existing,
-        ...p,
-        favorite: existing.favorite || p.favorite,
-        imageUri: p.imageUri || existing.imageUri,
-      });
-    } else {
-      placesMap.set(p.id, p);
-    }
-  });
-
-  const deletedPlaces = new Set([...(normBase.deletedIds || []), ...(normIncoming.deletedIds || [])]);
-  return {
-    places: Array.from(placesMap.values()).filter((p) => !deletedPlaces.has(p.id)),
-    deletedIds: Array.from(deletedPlaces).slice(-200),
-  };
-}
 
 function mergeScoreItem(a?: GameScoreItem, b?: GameScoreItem): GameScoreItem {
   const itemA = a || createDefaultGameScoreItem();
@@ -1090,7 +202,23 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       let mergedSession = iSess || bSess || null;
       if (bSess && iSess) {
         if (bSess.sessionId !== iSess.sessionId) {
-          mergedSession = pickFresher(bSess, iSess) ? iSess : bSess;
+          const bVer = typeof bSess.version === 'number' ? bSess.version : 0;
+          const iVer = typeof iSess.version === 'number' ? iSess.version : 0;
+          const bTs = typeof bSess.updatedAt === 'number' ? bSess.updatedAt : 0;
+          const iTs = typeof iSess.updatedAt === 'number' ? iSess.updatedAt : 0;
+          let chooseInc: boolean;
+          if (bSess.completed && !iSess.completed && (iVer > bVer || iTs >= bTs)) {
+            chooseInc = true;
+          } else if (iSess.completed && !bSess.completed && (bVer > iVer || bTs >= iTs)) {
+            chooseInc = false;
+          } else {
+            chooseInc = pickFresher(bSess, iSess);
+          }
+          const chosen = chooseInc ? iSess : bSess;
+          mergedSession = {
+            ...chosen,
+            version: Math.max(bSess.version || 0, iSess.version || 0),
+          };
         } else {
           const useInc =
             (iSess.version || 0) !== (bSess.version || 0)
@@ -1100,7 +228,11 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
               : iSess.completed ||
                 iSess.board.flat().filter((n) => n !== 0).length >=
                   bSess.board.flat().filter((n) => n !== 0).length;
-          mergedSession = useInc ? iSess : bSess;
+          const chosen = useInc ? iSess : bSess;
+          mergedSession = {
+            ...chosen,
+            version: Math.max(bSess.version || 0, iSess.version || 0),
+          };
         }
       }
       return {
@@ -1116,7 +248,19 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const sameMatch = (baseCh.matchId || '') === (incCh.matchId || '');
       let active = incCh;
       if (!sameMatch) {
-        active = pickFresher(baseCh, incCh) ? incCh : baseCh;
+        const bVer = typeof baseCh.version === 'number' ? baseCh.version : 0;
+        const iVer = typeof incCh.version === 'number' ? incCh.version : 0;
+        const bTs = typeof baseCh.updatedAt === 'number' ? baseCh.updatedAt : 0;
+        const iTs = typeof incCh.updatedAt === 'number' ? incCh.updatedAt : 0;
+        let useInc: boolean;
+        if (baseCh.winner && !incCh.winner && (iVer > bVer || iTs >= bTs)) {
+          useInc = true;
+        } else if (incCh.winner && !baseCh.winner && (bVer > iVer || bTs >= iTs)) {
+          useInc = false;
+        } else {
+          useInc = pickFresher(baseCh, incCh);
+        }
+        active = useInc ? incCh : baseCh;
       } else {
         const bVer = typeof baseCh.version === 'number' ? baseCh.version : 0;
         const iVer = typeof incCh.version === 'number' ? incCh.version : 0;
@@ -1146,7 +290,18 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const incHm = normIncoming.hangman;
       const sameRound = (baseHm.roundId || '') === (incHm.roundId || '');
       if (!sameRound) {
-        const useInc = pickFresher(baseHm, incHm);
+        const bVer = typeof baseHm.version === 'number' ? baseHm.version : 0;
+        const iVer = typeof incHm.version === 'number' ? incHm.version : 0;
+        const bTs = typeof baseHm.updatedAt === 'number' ? baseHm.updatedAt : 0;
+        const iTs = typeof incHm.updatedAt === 'number' ? incHm.updatedAt : 0;
+        let useInc: boolean;
+        if (baseHm.status !== 'playing' && incHm.status === 'playing' && (iVer > bVer || iTs >= bTs)) {
+          useInc = true;
+        } else if (incHm.status !== 'playing' && baseHm.status === 'playing' && (bVer > iVer || bTs >= iTs)) {
+          useInc = false;
+        } else {
+          useInc = pickFresher(baseHm, incHm);
+        }
         const active = useInc ? incHm : baseHm;
         return {
           ...active,
@@ -1187,7 +342,22 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const incMatchId = incBs.matchId || '';
       // Si pertenecen a partidas distintas (nuevo matchId), NUNCA mezclar ganador ni disparos de la partida previa
       if ((baseMatchId || incMatchId) && baseMatchId !== incMatchId) {
-        const useInc = pickFresher(baseBs, incBs);
+        const bFinished = baseBs.phase === 'finished' || Boolean(baseBs.winner);
+        const iFinished = incBs.phase === 'finished' || Boolean(incBs.winner);
+        const incNewSetup = !iFinished && (incBs.phase === 'setup' || incBs.phase === 'invited' || incBs.phase === 'idle');
+        const baseNewSetup = !bFinished && (baseBs.phase === 'setup' || baseBs.phase === 'invited' || baseBs.phase === 'idle');
+        const bVer = typeof baseBs.version === 'number' ? baseBs.version : 0;
+        const iVer = typeof incBs.version === 'number' ? incBs.version : 0;
+        const bTs = typeof baseBs.updatedAt === 'number' ? baseBs.updatedAt : 0;
+        const iTs = typeof incBs.updatedAt === 'number' ? incBs.updatedAt : 0;
+        let useInc: boolean;
+        if (bFinished && incNewSetup && (iVer > bVer || iTs >= bTs)) {
+          useInc = true;
+        } else if (iFinished && baseNewSetup && (bVer > iVer || bTs >= iTs)) {
+          useInc = false;
+        } else {
+          useInc = pickFresher(baseBs, incBs);
+        }
         const active = useInc ? incBs : baseBs;
         return {
           ...active,
@@ -1200,11 +370,22 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const isPhaseEarly = (p: string) => p === 'setup' || p === 'invited' || p === 'idle';
       const isPhaseLate = (p: string) => p === 'finished' || p === 'battle';
 
-      // Protección contra paquetes viejos de una partida terminada cuando ya se reinició la sala
+      // Protección contra paquetes viejos dentro del mismo matchId
       if (isPhaseEarly(baseBs.phase) && isPhaseLate(incBs.phase)) {
         if ((baseBs.updatedAt || 0) > (incBs.updatedAt || 0) || (baseBs.version || 0) > (incBs.version || 0)) {
           return {
             ...baseBs,
+            version: Math.max(baseBs.version || 0, incBs.version || 0),
+            winsKarla: Math.max(baseBs.winsKarla || 0, incBs.winsKarla || 0),
+            winsJavier: Math.max(baseBs.winsJavier || 0, incBs.winsJavier || 0),
+          };
+        }
+      }
+      if (isPhaseLate(baseBs.phase) && isPhaseEarly(incBs.phase)) {
+        if ((incBs.updatedAt || 0) <= (baseBs.updatedAt || 0) && (incBs.version || 0) <= (baseBs.version || 0)) {
+          return {
+            ...baseBs,
+            version: Math.max(baseBs.version || 0, incBs.version || 0),
             winsKarla: Math.max(baseBs.winsKarla || 0, incBs.winsKarla || 0),
             winsJavier: Math.max(baseBs.winsJavier || 0, incBs.winsJavier || 0),
           };
@@ -1303,16 +484,23 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const baseTs = typeof baseDg.updatedAt === 'number' ? baseDg.updatedAt : 0;
       const incTs = typeof incDg.updatedAt === 'number' ? incDg.updatedAt : 0;
 
-      const isIncomingFresher =
-        incVer !== baseVer
-          ? incVer > baseVer
-          : incTs > baseTs ||
-            (incTs === baseTs && (
-              (incDg.currentRound || 1) > (baseDg.currentRound || 1) ||
-              (incDg.roundsHistory?.length || 0) > (baseDg.roundsHistory?.length || 0) ||
-              (incDg.strokes?.length || 0) !== (baseDg.strokes?.length || 0) ||
-              incDg.phase !== baseDg.phase
-            ));
+      let isIncomingFresher: boolean;
+      if (baseDg.phase === 'game_over' && incDg.phase === 'choosing_word' && (incDg.currentRound || 1) === 1 && (incVer > baseVer || incTs >= baseTs)) {
+        isIncomingFresher = true;
+      } else if (incDg.phase === 'game_over' && baseDg.phase === 'choosing_word' && (baseDg.currentRound || 1) === 1 && (baseVer > incVer || baseTs >= incTs)) {
+        isIncomingFresher = false;
+      } else {
+        isIncomingFresher =
+          incVer !== baseVer
+            ? incVer > baseVer
+            : incTs > baseTs ||
+              (incTs === baseTs && (
+                (incDg.currentRound || 1) > (baseDg.currentRound || 1) ||
+                (incDg.roundsHistory?.length || 0) > (baseDg.roundsHistory?.length || 0) ||
+                (incDg.strokes?.length || 0) !== (baseDg.strokes?.length || 0) ||
+                incDg.phase !== baseDg.phase
+              ));
+      }
 
       const activeState = isIncomingFresher ? incDg : baseDg;
       const otherState = isIncomingFresher ? baseDg : incDg;
@@ -1352,8 +540,8 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
         roundsHistory: (activeState.roundsHistory || []).slice(-6).map((r) => ({ ...r, strokes: [] })),
         winsKarla: Math.max(baseDg.winsKarla || 0, incDg.winsKarla || 0),
         winsJavier: Math.max(baseDg.winsJavier || 0, incDg.winsJavier || 0),
-        scoreKarla: Math.max(baseDg.scoreKarla || 0, incDg.scoreKarla || 0),
-        scoreJavier: Math.max(baseDg.scoreJavier || 0, incDg.scoreJavier || 0),
+        scoreKarla: activeState.scoreKarla || 0,
+        scoreJavier: activeState.scoreJavier || 0,
       };
     })(),
     domino: (() => {
@@ -1363,15 +551,22 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const incVer = typeof incDom.version === 'number' ? incDom.version : 0;
       const baseTs = typeof baseDom.updatedAt === 'number' ? baseDom.updatedAt : 0;
       const incTs = typeof incDom.updatedAt === 'number' ? incDom.updatedAt : 0;
-      const isIncomingFresher = incVer !== baseVer ? incVer > baseVer : incTs >= baseTs;
+      let isIncomingFresher: boolean;
+      if (baseDom.phase === 'round_over' && incDom.phase === 'playing' && (incVer > baseVer || incTs >= baseTs)) {
+        isIncomingFresher = true;
+      } else if (incDom.phase === 'round_over' && baseDom.phase === 'playing' && (baseVer > incVer || baseTs >= incTs)) {
+        isIncomingFresher = false;
+      } else {
+        isIncomingFresher = incVer !== baseVer ? incVer > baseVer : incTs >= baseTs;
+      }
       const active = isIncomingFresher ? incDom : baseDom;
       return {
         ...active,
         version: Math.max(baseVer, incVer),
         winsKarla: Math.max(baseDom.winsKarla || 0, incDom.winsKarla || 0),
         winsJavier: Math.max(baseDom.winsJavier || 0, incDom.winsJavier || 0),
-        scoreKarla: Math.max(baseDom.scoreKarla || 0, incDom.scoreKarla || 0),
-        scoreJavier: Math.max(baseDom.scoreJavier || 0, incDom.scoreJavier || 0),
+        scoreKarla: active.scoreKarla || 0,
+        scoreJavier: active.scoreJavier || 0,
       };
     })(),
     uno: (() => {
@@ -1381,103 +576,25 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const incVer = typeof incUno.version === 'number' ? incUno.version : 0;
       const baseTs = typeof baseUno.updatedAt === 'number' ? baseUno.updatedAt : 0;
       const incTs = typeof incUno.updatedAt === 'number' ? incUno.updatedAt : 0;
-      const isIncomingFresher = incVer !== baseVer ? incVer > baseVer : incTs >= baseTs;
+      let isIncomingFresher: boolean;
+      if (baseUno.phase === 'round_over' && incUno.phase === 'playing' && (incVer > baseVer || incTs >= baseTs)) {
+        isIncomingFresher = true;
+      } else if (incUno.phase === 'round_over' && baseUno.phase === 'playing' && (baseVer > incVer || baseTs >= incTs)) {
+        isIncomingFresher = false;
+      } else {
+        isIncomingFresher = incVer !== baseVer ? incVer > baseVer : incTs >= baseTs;
+      }
       const active = isIncomingFresher ? incUno : baseUno;
       return {
         ...active,
         version: Math.max(baseVer, incVer),
         winsKarla: Math.max(baseUno.winsKarla || 0, incUno.winsKarla || 0),
         winsJavier: Math.max(baseUno.winsJavier || 0, incUno.winsJavier || 0),
-        scoreKarla: Math.max(baseUno.scoreKarla || 0, incUno.scoreKarla || 0),
-        scoreJavier: Math.max(baseUno.scoreJavier || 0, incUno.scoreJavier || 0),
+        scoreKarla: active.scoreKarla || 0,
+        scoreJavier: active.scoreJavier || 0,
       };
     })(),
   };
-}
-
-function normalizeMoviesState(state: MoviesAndPlansState): MoviesAndPlansState {
-  const movies = Array.isArray(state.movies)
-    ? state.movies.map((m) => ({
-        ...m,
-        title: sanitizeInput(m.title || '', 120),
-        genre: stripLegacyEmoji(m.genre || 'Otro') || 'Otro',
-        notes: m.notes ? sanitizeInput(m.notes, 300) : undefined,
-      }))
-    : DEFAULT_MOVIES_STATE.movies;
-
-  const bucketList = Array.isArray(state.bucketList)
-    ? state.bucketList.map((b) => ({
-        ...b,
-        title: stripLegacyEmoji(sanitizeInput(b.title || '', 160)),
-      }))
-    : DEFAULT_MOVIES_STATE.bucketList;
-
-  const foodOptions = Array.isArray(state.foodOptions)
-    ? state.foodOptions.map((f) => stripLegacyEmoji(sanitizeInput(f, 80))).filter(Boolean)
-    : DEFAULT_MOVIES_STATE.foodOptions;
-
-  return {
-    movies,
-    bucketList,
-    foodOptions: foodOptions.length > 0 ? foodOptions : DEFAULT_MOVIES_STATE.foodOptions,
-    deletedIds: Array.isArray(state.deletedIds) ? state.deletedIds : [],
-  };
-}
-
-// Sellado de información oculta (manos y mazos) para que los payloads de red no viajen en texto plano
-const SEAL_KEY = 'KMRG_COUPLE_VAULT_2026';
-
-export function sealHiddenData<T>(data: T): string {
-  try {
-    const json = JSON.stringify(data);
-    let out = '';
-    for (let i = 0; i < json.length; i++) {
-      const code = json.charCodeAt(i) ^ SEAL_KEY.charCodeAt(i % SEAL_KEY.length);
-      out += code.toString(16).padStart(4, '0');
-    }
-    return `kmrg_sealed:${out}`;
-  } catch {
-    return '';
-  }
-}
-
-export function unsealHiddenData<T>(raw: unknown, fallback: T): T {
-  if (Array.isArray(raw)) return raw as unknown as T;
-  if (typeof raw === 'string' && raw.startsWith('kmrg_sealed:')) {
-    try {
-      const hex = raw.slice('kmrg_sealed:'.length);
-      let json = '';
-      for (let i = 0; i < hex.length; i += 4) {
-        const code = parseInt(hex.slice(i, i + 4), 16) ^ SEAL_KEY.charCodeAt((i / 4) % SEAL_KEY.length);
-        json += String.fromCharCode(code);
-      }
-      return JSON.parse(json) as T;
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
-}
-
-export function sealGamesPayloadForNetwork(state: GamesState): Record<string, unknown> {
-  const copy: any = { ...state };
-  if (state.domino) {
-    copy.domino = {
-      ...state.domino,
-      handKarla: sealHiddenData(state.domino.handKarla),
-      handJavier: sealHiddenData(state.domino.handJavier),
-      boneyard: sealHiddenData(state.domino.boneyard),
-    };
-  }
-  if (state.uno) {
-    copy.uno = {
-      ...state.uno,
-      deck: sealHiddenData(state.uno.deck),
-      handKarla: sealHiddenData(state.uno.handKarla),
-      handJavier: sealHiddenData(state.uno.handJavier),
-    };
-  }
-  return copy;
 }
 
 function normalizeGamesState(state: GamesState): GamesState {
@@ -1713,31 +830,16 @@ function normalizeGamesState(state: GamesState): GamesState {
   };
 }
 
-export interface SpecialPlacesState {
-  places: SpecialPlace[];
-  deletedIds?: string[];
-}
-
-export const DEFAULT_PLACES_STATE: SpecialPlacesState = {
-  places: DEFAULT_SPECIAL_PLACES,
-};
-
-function normalizePlacesState(state: SpecialPlacesState): SpecialPlacesState {
-  const places = Array.isArray(state?.places)
-    ? state.places.map((p) => ({
-        ...p,
-        title: sanitizeInput(p.title || 'Lugar Especial', 100),
-        address: sanitizeInput(p.address || '', 160),
-        notes: sanitizeInput(p.notes || '', 300),
-      }))
-    : DEFAULT_SPECIAL_PLACES;
-
-  return { places, deletedIds: Array.isArray(state?.deletedIds) ? state.deletedIds : [] };
-}
-
 const lastSyncFetchMs = new Map<string, number>();
 const inFlightSyncPromises = new Map<string, Promise<any>>();
 const STATE_FETCH_COOLDOWN_MS = 15_000;
+let coupleStatesTableAvailable: boolean | null = null;
+
+export function resetSyncTransportState(): void {
+  coupleStatesTableAvailable = null;
+  lastSyncFetchMs.clear();
+  lastBroadcastSerialized.clear();
+}
 
 async function fetchLatestSyncedState<T>(
   syncType: string,
@@ -1793,6 +895,43 @@ async function fetchLatestSyncedState<T>(
     }
 
     try {
+      // 1) Intentar lectura rápida de fila única en 'couple_states' (UPSERT)
+      let shouldFallbackToInteractions = coupleStatesTableAvailable === false;
+      if (coupleStatesTableAvailable !== false) {
+        const { data: csData, error: csErr } = await supabase
+          .from('couple_states')
+          .select('payload, updated_at')
+          .eq('state_key', syncType)
+          .limit(1);
+
+        if (csErr) {
+          if (isMissingCoupleStatesTableError(csErr)) {
+            coupleStatesTableAvailable = false;
+            shouldFallbackToInteractions = true;
+          }
+        } else {
+          coupleStatesTableAvailable = true;
+          const row = Array.isArray(csData) && csData.length > 0 ? csData[0] : null;
+          if (row && row.payload && typeof row.payload === 'object') {
+            lastSyncFetchMs.set(syncType, Date.now());
+            const remoteNormalized = applyNormalize({ ...defaultValue, ...(row.payload as T) });
+            const finalState = localCached
+              ? merger
+                ? merger(localCached, remoteNormalized)
+                : { ...remoteNormalized, ...localCached }
+              : remoteNormalized;
+            await AsyncStorage.setItem(localKey, JSON.stringify(finalState));
+            return finalState;
+          }
+          // Si aún no hay fila en couple_states, intentar migración transparente desde interactions
+          shouldFallbackToInteractions = true;
+        }
+      }
+
+      // 2) Fallback / migración transparente desde tabla 'interactions'
+      if (!shouldFallbackToInteractions) {
+        return localCached ?? applyNormalize(defaultValue);
+      }
       const { data, error } = await supabase
         .from('interactions')
         .select('payload, created_at')
@@ -1840,7 +979,7 @@ async function fetchLatestSyncedState<T>(
 
 function collectArrayIds(obj: any): string[] {
   if (!obj || typeof obj !== 'object') return [];
-  const keys = ['loveReasons', 'voiceNotes', 'timeCapsules', 'movies', 'bucketList', 'places'];
+  const keys = ['loveReasons', 'timeCapsules', 'movies', 'bucketList', 'places'];
   const ids: string[] = [];
   for (const k of keys) {
     if (Array.isArray(obj[k])) {
@@ -1850,6 +989,19 @@ function collectArrayIds(obj: any): string[] {
     }
   }
   return ids;
+}
+
+function isMissingCoupleStatesTableError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const message = String(error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    code === 'PGRST204' ||
+    (message.includes('couple_states') &&
+      (message.includes('does not exist') || message.includes('could not find')))
+  );
 }
 
 const lastBroadcastSerialized = new Map<string, string>();
@@ -1915,19 +1067,98 @@ async function saveAndBroadcastState<T>(
     if (lastBroadcastSerialized.get(syncType) === serialized) {
       return cleanState as T;
     }
-    lastBroadcastSerialized.set(syncType, serialized);
-    await supabase.from('interactions').insert([
+    if (coupleStatesTableAvailable !== false) {
+      const { error: upsertErr } = await supabase.from('couple_states').upsert(
+        {
+          state_key: syncType,
+          sender,
+          payload: networkPayload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'state_key' }
+      );
+      if (!upsertErr) {
+        coupleStatesTableAvailable = true;
+        lastBroadcastSerialized.set(syncType, serialized);
+        void removeSyncMutation(syncType);
+        return cleanState as T;
+      }
+      if (!isMissingCoupleStatesTableError(upsertErr)) {
+        // Error transitorio de red/servidor: encolar en outbox persistente para reintento al reconectar
+        void enqueueSyncMutation(syncType, sender, networkPayload);
+        return cleanState as T;
+      }
+      coupleStatesTableAvailable = false;
+    }
+
+    const { error: insertErr } = await supabase.from('interactions').insert([
       {
         sender,
         type: syncType,
         payload: networkPayload,
       },
     ]);
+    if (!insertErr) {
+      lastBroadcastSerialized.set(syncType, serialized);
+      void removeSyncMutation(syncType);
+    } else {
+      void enqueueSyncMutation(syncType, sender, networkPayload);
+    }
   } catch {
-    // Guardado localmente
+    // Guardado localmente + encolado en outbox persistente
+    try {
+      const fallbackPayload =
+        syncType === 'sync_games_state'
+          ? sealGamesPayloadForNetwork(cleanState as GamesState)
+          : (cleanState as unknown as Record<string, unknown>);
+      void enqueueSyncMutation(syncType, sender, fallbackPayload);
+    } catch {
+      // Ignorar si falla serialización
+    }
   }
 
   return cleanState as T;
+}
+
+/**
+ * Reintenta enviar todas las mutaciones offline pendientes en la cola Outbox.
+ */
+export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
+  return flushSyncOutbox(async (item) => {
+    if (coupleStatesTableAvailable !== false) {
+      const { error: upsertErr } = await supabase.from('couple_states').upsert(
+        {
+          state_key: item.stateKey,
+          sender: item.sender,
+          payload: item.payload,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'state_key' },
+      );
+      if (!upsertErr) {
+        coupleStatesTableAvailable = true;
+        lastBroadcastSerialized.set(item.stateKey, JSON.stringify(item.payload));
+        return true;
+      }
+      if (!isMissingCoupleStatesTableError(upsertErr)) {
+        return false;
+      }
+      coupleStatesTableAvailable = false;
+    }
+
+    const { error: insertErr } = await supabase.from('interactions').insert([
+      {
+        sender: item.sender,
+        type: item.stateKey,
+        payload: item.payload,
+      },
+    ]);
+    if (!insertErr) {
+      lastBroadcastSerialized.set(item.stateKey, JSON.stringify(item.payload));
+      return true;
+    }
+    return false;
+  });
 }
 
 export const getCachedHomeState = async (): Promise<HomeState> => {
@@ -2043,8 +1274,28 @@ export const saveMoviesState = async (
   );
 };
 
-export const getGamesState = (forceRefresh: boolean = false): Promise<GamesState> =>
-  fetchLatestSyncedState<GamesState>(
+const gamesStateListeners = new Set<(s: GamesState) => void>();
+
+export function subscribeGamesState(listener: (s: GamesState) => void): () => void {
+  gamesStateListeners.add(listener);
+  return () => {
+    gamesStateListeners.delete(listener);
+  };
+}
+
+export function notifyGamesState(state: GamesState): void {
+  const clean = normalizeGamesState(state);
+  gamesStateListeners.forEach((listener) => {
+    try {
+      listener(clean);
+    } catch {
+      // Ignorar errores de listener individual
+    }
+  });
+}
+
+export const getGamesState = async (forceRefresh: boolean = false): Promise<GamesState> => {
+  const synced = await fetchLatestSyncedState<GamesState>(
     'sync_games_state',
     GAMES_STATE_KEY,
     DEFAULT_GAMES_STATE,
@@ -2052,6 +1303,9 @@ export const getGamesState = (forceRefresh: boolean = false): Promise<GamesState
     mergeGamesStates,
     forceRefresh
   );
+  notifyGamesState(synced);
+  return synced;
+};
 
 export async function applyIncomingRealtimeGamesState(
   currentState: GamesState | null,
@@ -2074,11 +1328,12 @@ export async function applyIncomingRealtimeGamesState(
     await AsyncStorage.setItem(GAMES_STATE_KEY, JSON.stringify(merged));
     lastSyncFetchMs.set('sync_games_state', Date.now());
   } catch {}
+  notifyGamesState(merged);
   return merged;
 }
 
 export const saveGamesState = async (sender: UserProfile, state: GamesState): Promise<GamesState> => {
-  return await saveAndBroadcastState<GamesState>(
+  const saved = await saveAndBroadcastState<GamesState>(
     sender,
     'sync_games_state',
     GAMES_STATE_KEY,
@@ -2086,6 +1341,8 @@ export const saveGamesState = async (sender: UserProfile, state: GamesState): Pr
     normalizeGamesState,
     mergeGamesStates
   );
+  notifyGamesState(saved);
+  return saved;
 };
 
 export const getSpecialPlacesState = (): Promise<SpecialPlacesState> =>

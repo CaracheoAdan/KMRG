@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "ignoreDeprecations": "6.0",
+    "target": "ES2022",
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/types/**/*.ts",
+    "src/services/CoupleSyncService.ts",
+    "src/services/sync/**/*.ts",
+    "src/services/StorageService.ts",
+    "src/services/feature/featureStackLogic.ts",
+    "src/theme/designSystem.ts",
+    "src/components/MoodMascot.tsx",
+    "src/components/today/todayHelpers.ts",
+    "src/components/games/domino/dominoLogic.ts",
+    "src/components/games/uno/unoLogic.ts",
+    "src/components/games/tictactoe/ticTacToeLogic.ts",
+    "src/components/games/sudoku/sudokuLogic.ts",
+    "src/components/games/chess/chessLogic.ts",
+    "src/components/games/hangman/hangmanLogic.ts",
+    "src/components/games/battleship/battleshipLogic.ts",
+    "src/components/games/drawGuessWords.ts",
+    "src/components/games/ColorSpectrumPickerModal.tsx",
+    "src/components/games/DrawGuessCanvas.tsx",
+    "tests/**/*.ts",
+    "tests/**/*.d.ts"
+  ]
+}

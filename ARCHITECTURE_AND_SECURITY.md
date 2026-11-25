@@ -6,13 +6,13 @@
 
 ## 1. Arquitectura del Proyecto
 
-El proyecto está estructurado como un monorepo con tres aplicaciones independientes y tipado estricto en **TypeScript**:
+El proyecto está estructurado como un monorepo con dos aplicaciones independientes y tipado estricto en **TypeScript**:
 
 ```text
 KMRG/
 ├── backend/          # API REST Node.js + Express + Prisma ORM + PostgreSQL
-├── admin-web/        # Panel Web en React + Vite + Tailwind CSS + TypeScript
 ├── mobile-app/       # App Móvil en React Native + Expo + TypeScript
+├── supabase/         # Migraciones SQL y Edge Functions (daily-push)
 ├── .github/workflows # Integración Continua (typecheck + tests)
 ├── ARCHITECTURE_AND_SECURITY.md
 └── README.md
@@ -26,14 +26,7 @@ KMRG/
   - Exposición de endpoints REST seguros con validación estricta en Zod.
   - Políticas de CORS diferenciadas, Rate Limiting granular y logs estructurados con redacción de cabeceras sensibles.
 
-### 1.2. `/admin-web`
-- **Tecnologías**: React, Vite, Tailwind CSS, TypeScript, Axios, Lucide Icons.
-- **Responsabilidad**:
-  - Panel administrativo para gestionar la base de datos (crear, editar y eliminar mensajes e hitos).
-  - Autenticación segura mediante correo/contraseña respaldada por cookie `httpOnly` (`withCredentials: true`) e hidratación de sesión vía `GET /api/auth/me` (sin almacenar tokens en `localStorage`).
-  - Visualización del historial de interacciones enviadas desde la app móvil.
-
-### 1.3. `/mobile-app`
+### 1.2. `/mobile-app`
 - **Tecnologías**: React Native, Expo, TypeScript, Expo Notifications, AsyncStorage.
 - **Responsabilidad**:
   - Consumo de API para sincronización de mensajes (`GET /api/mobile/messages/sync`) e hitos (`GET /api/mobile/milestones`) con almacenamiento local en caché.
@@ -124,4 +117,38 @@ KMRG/
        - `getTodayMessage` y `getPastMessages`: Solo cartas con `recipient == currentProfile` y `scheduled_date <= HOY`.
        - `getSentMessages`: Solo cartas con `sender == currentProfile`. Para toda carta con `scheduled_date > HOY`, el contenido se censura automáticamente como `'🔒 Sorpresa sellada 💌'`.
        - `TimeCapsulesWidget`: Bloquea la apertura de cápsulas mientras `unlockDate > HOY`, mostrando únicamente el contador de días restantes y candado cerrado.
+
+---
+
+## 4. Arquitectura Descentralizada en Tiempo Real (Supabase + Expo Mobile App)
+
+Además del backend administrativo tradicional, la app móvil (`mobile-app`) sincroniza estados compartidos en tiempo real directamente contra **Supabase** con soporte offline-first en `AsyncStorage`:
+
+1. **Sincronización de Fila Única (`couple_states`) con Fallback a `interactions`**:
+   - Los estados maestros (`kmrg_home_sync_v2`, `kmrg_movies_sync_v2`, `kmrg_games_sync_v2`, `kmrg_places_sync_v1`) utilizan **UPSERT por `state_key`** sobre la tabla `couple_states` definida en `supabase_setup.sql`, evitando la acumulación ilimitada de filas históricas y reduciendo drásticamente el consumo de ancho de banda.
+   - `CoupleSyncService` incluye autodetección (`coupleStatesTableAvailable`): si `couple_states` aún no ha sido creada en Supabase, hace fallback transparente a `interactions` y migra automáticamente en cuanto la tabla exista. Todos los listeners de Realtime escuchan ambas tablas.
+
+2. **Presencia en Vivo en Juegos (`kmrg-games-sync` Presence)**:
+   - `GamesScreen` utiliza **Supabase Realtime Presence** para publicar `{ profile, activeGame }` sin escrituras en base de datos, mostrando en `GameHeader` si la pareja está conectada en Juegos o dentro de la misma partida (`Aquí` / `En juegos`).
+
+3. **Motores Modulares Puros de Juegos**:
+   - La lógica de los 8 juegos está separada en módulos puros independientes de la UI bajo `mobile-app/src/components/games/`:
+     - `domino/dominoLogic.ts`, `uno/unoLogic.ts`, `tictactoe/ticTacToeLogic.ts`, `sudoku/sudokuLogic.ts`, `chess/chessLogic.ts`, `hangman/hangmanLogic.ts`, `battleship/battleshipLogic.ts` y `drawGuessWords.ts`.
+   - Los manos ocultas en Dominó y UNO se sellan antes de transmitirse mediante `sealHiddenData` / `unsealHiddenData` (clave configurable con `EXPO_PUBLIC_VAULT_KEY`, PIN de acceso configurable con `EXPO_PUBLIC_COUPLE_PIN`).
+   - En `TodayScreen`, la sección *"Nuestro estado hoy"* está extraída y memoizada en `TodayMoodsSection.tsx` junto con avatares vectoriales puros (`MoodMascot.tsx`), y los 5 modales + helpers puros están modularizados bajo `mobile-app/src/components/today/` (`PochitoPetModal.tsx`, `TodayLetterModal.tsx`, `MilestoneCelebrationModal.tsx`, `MoodEditorModal.tsx`, `NextEventModal.tsx`, `todayHelpers.ts`).
+   - En `MemoriesScreen` y `MoviesScreen`, sus modales de visor/edición/lectura y ruleta/calificación están extraídos y memoizados bajo `mobile-app/src/components/memories/` y `mobile-app/src/components/movies/`.
+
+4. **Puertas de Calidad y Testing Automatizado (`npm --prefix mobile-app test`)**:
+   - Ejecuta validación estricta de TypeScript (`tsc --noEmit` sobre `mobile-app` y `tsconfig.test.json`), auditoría automática de nombres de íconos Ionicons (`scripts/verify-icons.js`) y pruebas unitarias/de regresión (`node --test` en `mobile-app/tests/*.test.ts`) tanto localmente como en `.github/workflows/ci.yml` y `.github/workflows/eas-build.yml`.
+
+5. **Resiliencia Offline, Respaldos Cifrados y Autenticación Híbrida**:
+   - **Cola Outbox Offline (`SyncOutboxService`)**: Toda escritura fallida hacia `couple_states`/`interactions` se encola en `@kmrg_sync_outbox_v1` (deduplicada por `state_key` con revisión incremental) y se reintenta automáticamente al arrancar o volver al primer plano (`flushCoupleSyncOutbox()`).
+   - **Respaldos Cifrados (`backupCrypto.ts`)**: `BackupModal` permite cifrar el respaldo JSON con contraseña mediante `KMRG_ENC_V1` (PBKDF2-HMAC-SHA256 + cifrado de flujo CTR + Encrypt-then-MAC con verificación en tiempo constante), manteniendo compatibilidad hacia atrás con respaldos sin cifrar.
+   - **Supabase Auth Híbrido + RLS de Cartas Futuras (`SupabaseAuthService.ts`)**: Activando `EXPO_PUBLIC_ENABLE_SUPABASE_AUTH=true` y aplicando `supabase/migrations/20261123_strict_auth_rls_template.sql` + `supabase/migrations/20261125_rls_future_messages_and_privacy.sql`, `WelcomeAuthScreen` cambia de PIN local a inicio de sesión real con 2 cuentas, bucket privado `kmrg-media` y blindaje en PostgreSQL para que las cartas futuras (`scheduled_date > CURRENT_DATE`) solo puedan ser leídas por su remitente.
+   - **Sincronización Modular y Reactiva (`services/sync/`)**: La normalización, fusión y sellado criptográfico están desacoplados en módulos puros (`homeMerge.ts`, `moviesMerge.ts`, `placesMerge.ts`, `gamesCrypto.ts`). La barra de navegación (`TabNavigator`) usa suscripciones reactivas (`subscribeMessagesCache`, `subscribeGamesState`) sin polling periódico.
+   - **Design System Unificado (`theme/designSystem.ts`, `components/ui/Kit.tsx`)**: Paleta dinámica con contraste WCAG automático (`getContrastTextColor`), `ThemeContext` y `CoupleFeaturesContext` memoizados, y primitivos reutilizables (`AvatarCircle`, `SurfaceCard`, `SectionHeader`, `PrimaryButton`).
+   - **Pila de Navegación de Features y Host Desacoplado (`featureStackLogic.ts`, `FeatureModalHost.tsx`)**: `CoupleFeaturesContext` gestiona una pila real (`featureStack`, `goBackFeature`, `canGoBackFeature`) con soporte para el botón físico Atrás en Android (`BackHandler`), mientras `FeatureModalHost` centraliza los overlays fuera del Provider.
+   - **Deep Linking Unificado**: `App.tsx` enruta automáticamente toques en notificaciones Push (`daily_letter`, `important_date`, `couple_event`, `on_this_day`, `game_update`, `movie_update`) y widgets hacia la pestaña o modal correspondiente.
+
+
 

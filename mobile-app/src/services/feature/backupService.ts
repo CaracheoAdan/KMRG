@@ -6,6 +6,12 @@ import { UserProfile } from '../../types';
 import { toLocalDateString } from '../StorageService';
 import { APP_LOCK_ENABLED_KEY } from './appLockService';
 import { FEATURE_V2_TABLES } from './featureStore';
+import {
+  decryptBackupEnvelope,
+  encryptBackupString,
+  EncryptedBackupEnvelope,
+  isEncryptedBackupEnvelope,
+} from './backupCrypto';
 
 let FileSystemLegacy: any = null;
 try {
@@ -125,12 +131,21 @@ export async function buildBackupPayload(profile: UserProfile | null): Promise<K
 }
 
 export async function exportBackupFile(
-  profile: UserProfile | null
-): Promise<{ fileName: string; exportedAt: string; totalKeys: number }> {
+  profile: UserProfile | null,
+  passphrase?: string,
+): Promise<{ fileName: string; exportedAt: string; totalKeys: number; encrypted: boolean }> {
   const payload = await buildBackupPayload(profile);
   const dateStr = toLocalDateString(new Date());
-  const fileName = `kmrg-respaldo-${dateStr}.json`;
-  const jsonContent = JSON.stringify(payload, null, 2);
+  const cleanPass = (passphrase || '').trim();
+  const encrypted = cleanPass.length > 0;
+  const fileName = encrypted
+    ? `kmrg-respaldo-cifrado-${dateStr}.json`
+    : `kmrg-respaldo-${dateStr}.json`;
+
+  const plainJson = JSON.stringify(payload, null, 2);
+  const jsonContent = encrypted
+    ? JSON.stringify(encryptBackupString(plainJson, cleanPass), null, 2)
+    : plainJson;
 
   if (Platform.OS === 'web' || !FileSystemLegacy) {
     // Fallback web descarga directa si aplica
@@ -155,7 +170,7 @@ export async function exportBackupFile(
     if (canShare) {
       await Sharing.shareAsync(fileUri, {
         mimeType: 'application/json',
-        dialogTitle: 'Exportar respaldo de KMRG',
+        dialogTitle: encrypted ? 'Exportar respaldo cifrado de KMRG' : 'Exportar respaldo de KMRG',
         UTI: 'public.json',
       });
     }
@@ -166,6 +181,7 @@ export async function exportBackupFile(
     fileName,
     exportedAt: payload.exportedAt,
     totalKeys: Object.keys(payload.entries).length,
+    encrypted,
   };
 }
 
@@ -227,7 +243,20 @@ export function parseAndValidateBackupJson(
   };
 }
 
-export async function pickBackupFileForRestore(): Promise<BackupPreviewSummary | null> {
+export type PickedBackupResult =
+  | { kind: 'ready'; summary: BackupPreviewSummary }
+  | { kind: 'encrypted'; fileName: string; envelope: EncryptedBackupEnvelope };
+
+export function decryptAndValidateBackup(
+  envelope: EncryptedBackupEnvelope,
+  passphrase: string,
+  fileName = 'respaldo-cifrado.json',
+): BackupPreviewSummary {
+  const decryptedJson = decryptBackupEnvelope(envelope, passphrase);
+  return parseAndValidateBackupJson(decryptedJson, fileName);
+}
+
+export async function pickBackupFileForRestore(): Promise<PickedBackupResult | null> {
   const result = await DocumentPicker.getDocumentAsync({
     type: ['application/json', 'text/json', '*/*'],
     copyToCacheDirectory: true,
@@ -256,7 +285,26 @@ export async function pickBackupFileForRestore(): Promise<BackupPreviewSummary |
     throw new Error('No se pudo leer el contenido del archivo.');
   }
 
-  return parseAndValidateBackupJson(rawJson, asset.name || 'kmrg-respaldo.json');
+  const fileName = asset.name || 'kmrg-respaldo.json';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('El archivo seleccionado no es un JSON válido.');
+  }
+
+  if (isEncryptedBackupEnvelope(parsed)) {
+    return {
+      kind: 'encrypted',
+      fileName,
+      envelope: parsed,
+    };
+  }
+
+  return {
+    kind: 'ready',
+    summary: parseAndValidateBackupJson(rawJson, fileName),
+  };
 }
 
 export async function applyBackupRestore(

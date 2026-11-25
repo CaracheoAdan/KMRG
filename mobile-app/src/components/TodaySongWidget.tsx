@@ -125,7 +125,18 @@ export const TodaySongWidget: React.FC<Props> = ({
           </Text>
         </TouchableOpacity>
       ) : (
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: 22,
+              borderLeftWidth: 4,
+              borderLeftColor: primaryColor,
+            },
+          ]}
+        >
           <View style={styles.contentRow}>
             {/* Vinilo / Disco animado */}
             <TouchableOpacity

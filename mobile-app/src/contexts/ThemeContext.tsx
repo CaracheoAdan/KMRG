@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useProfile } from './ProfileContext';
 import { buildPalette, ThemePalette } from '../theme/designSystem';
@@ -68,13 +68,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     AsyncStorage.getItem(DARK_KEY).then((v) => setIsDark(v === '1'));
   }, []);
 
-  const toggleDark = () => {
+  const toggleDark = useCallback(() => {
     setIsDark((prev) => {
       void AsyncStorage.setItem(DARK_KEY, prev ? '0' : '1');
       return !prev;
     });
-  };
-  const colors = buildPalette(currentTheme.hex, isDark);
+  }, []);
+
+  const colors = useMemo(
+    () => buildPalette(currentTheme.hex, isDark),
+    [currentTheme.hex, isDark],
+  );
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then((savedId) => {
@@ -95,7 +99,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [profile]);
 
-  const setThemeById = async (id: string) => {
+  const setThemeById = useCallback(async (id: string) => {
     const found = THEME_COLOR_PRESETS.find((p) => p.id === id);
     if (found) {
       setCurrentTheme(found);
@@ -103,26 +107,38 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Actualizar inmediatamente los widgets con el nuevo color de acento
       void syncWidgetData({ accentColor: found.hex });
     }
-  };
+  }, []);
 
-  const openThemeModal = () => setIsThemeModalOpen(true);
-  const closeThemeModal = () => setIsThemeModalOpen(false);
+  const openThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
+  const closeThemeModal = useCallback(() => setIsThemeModalOpen(false), []);
+
+  const contextValue = useMemo<ThemeContextType>(
+    () => ({
+      currentTheme,
+      setThemeById,
+      primaryColor: currentTheme.hex,
+      primaryLight: isDark ? colors.primaryLight : currentTheme.lightHex,
+      colors,
+      isDark,
+      toggleDark,
+      isThemeModalOpen,
+      openThemeModal,
+      closeThemeModal,
+    }),
+    [
+      currentTheme,
+      setThemeById,
+      isDark,
+      colors,
+      toggleDark,
+      isThemeModalOpen,
+      openThemeModal,
+      closeThemeModal,
+    ],
+  );
 
   return (
-    <ThemeContext.Provider
-      value={{
-        currentTheme,
-        setThemeById,
-        primaryColor: currentTheme.hex,
-        primaryLight: isDark ? colors.primaryLight : currentTheme.lightHex,
-        colors,
-        isDark,
-        toggleDark,
-        isThemeModalOpen,
-        openThemeModal,
-        closeThemeModal,
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

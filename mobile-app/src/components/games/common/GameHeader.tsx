@@ -34,6 +34,8 @@ interface GameHeaderProps {
   onPressScore?: (player?: 'all' | 'Karla' | 'Javier') => void;
   primaryColor?: string;
   simplifiedHeader?: boolean;
+  partnerOnline?: boolean;
+  partnerInSameGame?: boolean;
 }
 
 const resolveGameId = (gameId: GameIconId | undefined, title: string): GameIconId => {
@@ -61,6 +63,8 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
   onPressScore,
   primaryColor,
   simplifiedHeader = false,
+  partnerOnline = false,
+  partnerInSameGame = false,
 }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const { getDisplayName, getAvatarUri } = useProfile();
@@ -98,8 +102,8 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
     currentTurnPlayer === 'Javier' || currentTurnPlayer === 'b';
 
   const headerGradientColors: readonly [string, string] = isDark
-    ? [colors.surface, colors.background]
-    : [colors.surface, `${colors.primaryLight}`];
+    ? ['#231a32', '#141020']
+    : [accentColor, `${accentColor}DD`];
 
   if (simplifiedHeader) {
     return (
@@ -107,27 +111,39 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
         colors={headerGradientColors}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.headerContainer, { borderBottomColor: colors.border }]}
+        style={[
+          styles.headerContainer,
+          {
+            borderBottomColor: isDark ? `${accentColor}40` : 'rgba(255,255,255,0.2)',
+            shadowColor: isDark ? '#000000' : accentColor,
+          },
+        ]}
       >
         <TouchableOpacity
           onPress={() => {
             void triggerGameHaptic('light');
             onBack();
           }}
-          style={[styles.backBtn, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}
+          style={[
+            styles.backBtn,
+            {
+              backgroundColor: 'rgba(255,255,255,0.2)',
+              borderColor: 'rgba(255,255,255,0.32)',
+            },
+          ]}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="Volver al lobby de juegos"
         >
-          <Ionicons name="chevron-back" size={18} color={colors.text} />
-          <Text style={[styles.backBtnText, { color: colors.text }]}>Lobby</Text>
+          <Ionicons name="chevron-back" size={17} color="#ffffff" />
+          <Text style={[styles.backBtnText, { color: '#ffffff' }]}>Lobby</Text>
         </TouchableOpacity>
 
         <View style={styles.centerSectionSimple}>
           <View style={styles.titleRow}>
-            <View style={[styles.iconHalo, { backgroundColor: `${accentColor}1c` }]}>
-              <GameVectorIcon gameId={resolvedGameId} size={16} color={accentColor} />
+            <View style={[styles.iconHalo, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
+              <GameVectorIcon gameId={resolvedGameId} size={16} color="#ffffff" />
             </View>
-            <Text style={[styles.gameTitleTextSimple, { color: colors.text }]} numberOfLines={1}>
+            <Text style={[styles.gameTitleTextSimple, { color: '#ffffff' }]} numberOfLines={1}>
               {title}
             </Text>
           </View>
@@ -138,12 +154,18 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
             void triggerGameHaptic('medium');
             onReset();
           }}
-          style={styles.headerResetPill}
+          style={[
+            styles.headerResetPill,
+            {
+              backgroundColor: 'rgba(255,255,255,0.2)',
+              borderColor: 'rgba(255,255,255,0.34)',
+            },
+          ]}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="Reiniciar partida"
         >
-          <Ionicons name="reload" size={14} color="#e11d48" />
-          <Text style={styles.headerResetPillText}>Reiniciar</Text>
+          <Ionicons name="reload" size={14} color="#ffffff" />
+          <Text style={[styles.headerResetPillText, { color: '#ffffff' }]}>Reiniciar</Text>
         </TouchableOpacity>
       </LinearGradient>
     );
@@ -154,7 +176,13 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
       colors={headerGradientColors}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
-      style={[styles.headerContainer, { borderBottomColor: colors.border }]}
+      style={[
+        styles.headerContainer,
+        {
+          borderBottomColor: isDark ? `${accentColor}40` : 'rgba(255,255,255,0.2)',
+          shadowColor: isDark ? '#000000' : accentColor,
+        },
+      ]}
     >
       {/* Botón Volver al Lobby */}
       <TouchableOpacity
@@ -162,45 +190,72 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
           void triggerGameHaptic('light');
           onBack();
         }}
-        style={[styles.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        style={[
+          styles.backBtn,
+          {
+            backgroundColor: 'rgba(255,255,255,0.2)',
+            borderColor: 'rgba(255,255,255,0.32)',
+          },
+        ]}
         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         accessibilityLabel="Volver al lobby de juegos"
       >
-        <Ionicons name="chevron-back" size={18} color={colors.text} />
-        <Text style={[styles.backBtnText, { color: colors.text }]}>Lobby</Text>
+        <Ionicons name="chevron-back" size={17} color="#ffffff" />
+        <Text style={[styles.backBtnText, { color: '#ffffff' }]}>Lobby</Text>
       </TouchableOpacity>
 
       {/* Centro: Título Editorial del Juego + Pill de Turno */}
       <View style={styles.centerSection}>
         <View style={styles.titleRow}>
-          <View style={[styles.iconHalo, { backgroundColor: `${accentColor}1c` }]}>
-            <GameVectorIcon gameId={resolvedGameId} size={15} color={accentColor} />
+          <View style={[styles.iconHalo, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
+            <GameVectorIcon gameId={resolvedGameId} size={15} color="#ffffff" />
           </View>
-          <Text style={[styles.gameTitleText, { color: colors.text }]} numberOfLines={1}>
+          <Text style={[styles.gameTitleText, { color: '#ffffff' }]} numberOfLines={1}>
             {title}
           </Text>
+          {partnerOnline && (
+            <View
+              style={[
+                styles.liveBadge,
+                {
+                  backgroundColor: partnerInSameGame ? 'rgba(16,185,129,0.28)' : 'rgba(255,255,255,0.2)',
+                  borderColor: partnerInSameGame ? 'rgba(110,231,183,0.65)' : 'rgba(255,255,255,0.35)',
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.liveDot,
+                  { backgroundColor: partnerInSameGame ? '#6ee7b7' : '#bae6fd' },
+                ]}
+              />
+              <Text style={[styles.liveBadgeText, { color: '#ffffff' }]}>
+                {partnerInSameGame ? 'Aquí' : 'En juegos'}
+              </Text>
+            </View>
+          )}
         </View>
 
         <View
           style={[
             styles.turnPill,
-            isMyTurn ? styles.turnPillMyTurn : styles.turnPillPartner,
+            {
+              backgroundColor: isMyTurn ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.24)',
+              borderColor: isMyTurn ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.2)',
+            },
           ]}
         >
           <Animated.View
             style={[
               styles.turnDot,
               {
-                backgroundColor: isMyTurn ? '#10b981' : '#f59e0b',
+                backgroundColor: isMyTurn ? '#6ee7b7' : '#fde047',
                 transform: [{ scale: pulseAnim }],
               },
             ]}
           />
           <Text
-            style={[
-              styles.turnLabelText,
-              { color: isMyTurn ? (isDark ? '#6ee7b7' : '#065f46') : (isDark ? '#fcd34d' : '#92400e') },
-            ]}
+            style={[styles.turnLabelText, { color: '#ffffff' }]}
             numberOfLines={1}
           >
             {turnLabel}
@@ -225,20 +280,19 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
               style={[
                 styles.avatarCircle40,
                 {
-                  backgroundColor: '#fdf2f8',
-                  borderColor: isKarlaTurn ? '#ec4899' : colors.surface,
+                  backgroundColor: 'rgba(255,255,255,0.22)',
+                  borderColor: isKarlaTurn ? '#fde047' : 'rgba(255,255,255,0.65)',
                 },
                 isKarlaTurn && {
                   borderWidth: 2.5,
                   transform: [{ scale: pulseAnim }],
-                  ...GAMES_THEME.shadows.glowCoral,
                 },
               ]}
             >
               {karlaAvatarUri ? (
                 <Image source={{ uri: karlaAvatarUri }} style={styles.avatarImg} />
               ) : (
-                <Text style={styles.avatarLetterKarla}>
+                <Text style={[styles.avatarLetterKarla, { color: '#ffffff' }]}>
                   {karlaName.charAt(0).toUpperCase()}
                 </Text>
               )}
@@ -246,7 +300,7 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
             <Text
               style={[
                 styles.avatarSubName,
-                { color: isKarlaTurn ? colors.text : colors.textSecondary },
+                { color: isKarlaTurn ? '#ffffff' : 'rgba(255,255,255,0.78)' },
                 isKarlaTurn && styles.avatarSubNameActive,
               ]}
               numberOfLines={1}
@@ -269,20 +323,19 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
               style={[
                 styles.avatarCircle40,
                 {
-                  backgroundColor: '#f0f9ff',
-                  borderColor: isJavierTurn ? '#0ea5e9' : colors.surface,
+                  backgroundColor: 'rgba(255,255,255,0.22)',
+                  borderColor: isJavierTurn ? '#fde047' : 'rgba(255,255,255,0.65)',
                 },
                 isJavierTurn && {
                   borderWidth: 2.5,
                   transform: [{ scale: pulseAnim }],
-                  ...GAMES_THEME.shadows.glowCyan,
                 },
               ]}
             >
               {javierAvatarUri ? (
                 <Image source={{ uri: javierAvatarUri }} style={styles.avatarImg} />
               ) : (
-                <Text style={styles.avatarLetterJavier}>
+                <Text style={[styles.avatarLetterJavier, { color: '#ffffff' }]}>
                   {javierName.charAt(0).toUpperCase()}
                 </Text>
               )}
@@ -290,7 +343,7 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
             <Text
               style={[
                 styles.avatarSubName,
-                { color: isJavierTurn ? colors.text : colors.textSecondary },
+                { color: isJavierTurn ? '#ffffff' : 'rgba(255,255,255,0.78)' },
                 isJavierTurn && styles.avatarSubNameActive,
               ]}
               numberOfLines={1}
@@ -306,11 +359,17 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
             void triggerGameHaptic('medium');
             onReset();
           }}
-          style={[styles.circleBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          style={[
+            styles.circleBtn,
+            {
+              backgroundColor: 'rgba(255,255,255,0.2)',
+              borderColor: 'rgba(255,255,255,0.34)',
+            },
+          ]}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="Reiniciar partida"
         >
-          <Ionicons name="reload" size={15} color={colors.textSecondary} />
+          <Ionicons name="reload" size={15} color="#ffffff" />
         </TouchableOpacity>
       </View>
     </LinearGradient>
@@ -323,10 +382,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
+    borderBottomLeftRadius: 22,
+    borderBottomRightRadius: 22,
     borderBottomWidth: 1,
-    ...GAMES_THEME.shadows.soft,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 6,
     zIndex: 10,
+  },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  liveBadgeSameGame: {
+    backgroundColor: '#ecfdf5',
+    borderColor: '#a7f3d0',
+  },
+  liveBadgeOnline: {
+    backgroundColor: '#f0f9ff',
+    borderColor: '#bae6fd',
+  },
+  liveDot: {
+    width: 5.5,
+    height: 5.5,
+    borderRadius: 3,
+  },
+  liveBadgeText: {
+    fontSize: 8.5,
+    fontWeight: '800',
   },
   backBtn: {
     flexDirection: 'row',

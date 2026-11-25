@@ -5,6 +5,29 @@ const PROFILE_KEY = '@kmrg_current_profile';
 const MESSAGES_KEY = '@kmrg_messages_cache';
 const MILESTONES_KEY = '@kmrg_milestones_cache';
 
+const messagesCacheListeners = new Set<(messages: Message[]) => void>();
+
+/**
+ * Suscripción reactiva a cambios en el caché local de cartas (sync o marcado como leído).
+ * Evita polling periódico en componentes como TabNavigator.
+ */
+export function subscribeMessagesCache(listener: (messages: Message[]) => void): () => void {
+  messagesCacheListeners.add(listener);
+  return () => {
+    messagesCacheListeners.delete(listener);
+  };
+}
+
+function notifyMessagesCache(messages: Message[]): void {
+  messagesCacheListeners.forEach((listener) => {
+    try {
+      listener(messages);
+    } catch {
+      // Ignorar errores de listener individual
+    }
+  });
+}
+
 export const LOVE_NICKNAMES = [
   'Karlita',
   'Mi Amor',
@@ -217,6 +240,7 @@ export const getCachedMessages = async (): Promise<Message[]> => {
 export const saveCachedMessages = async (messages: Message[]): Promise<void> => {
   try {
     await AsyncStorage.setItem(MESSAGES_KEY, JSON.stringify(messages));
+    notifyMessagesCache(messages);
   } catch (error) {
     console.warn('Error guardando mensajes en caché local:', error);
   }
@@ -325,6 +349,7 @@ export const markMessageAsRead = async (id: string): Promise<void> => {
     const messages = await getCachedMessages();
     const updated = messages.map((m) => (m.id === id ? { ...m, is_read: true } : m));
     await AsyncStorage.setItem(MESSAGES_KEY, JSON.stringify(updated));
+    notifyMessagesCache(updated);
   } catch (error) {
     console.warn('Error marcando mensaje como leído:', error);
   }

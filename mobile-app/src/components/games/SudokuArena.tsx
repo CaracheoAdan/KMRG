@@ -172,8 +172,8 @@ export const SudokuArena: React.FC<Props> = ({
               <TouchableOpacity
                 key={d.key}
                 onPress={() => {
-                  if (active) return;
-                  if (filledCellsCount > 0 && !sudoku.completed) {
+                  if (active && !sudoku.completed && !isSudokuGameOver) return;
+                  if (filledCellsCount > 0 && !sudoku.completed && !isSudokuGameOver) {
                     Alert.alert(
                       '¿Cambiar dificultad?',
                       `Llevan ${filledCellsCount}/81 celdas avanzadas. Si cambias a "${d.label}", se iniciará una nueva partida colaborativa y se reiniciará el tablero actual.`,
@@ -365,8 +365,15 @@ export const SudokuArena: React.FC<Props> = ({
           </TouchableOpacity>
         </View>
 
-        {/* Teclado Numérico 1–9 Fijo */}
-        {isSudokuGameOver ? (
+        {/* Teclado Numérico 1–9 Fijo o Botón de Nueva Partida */}
+        {sudoku.completed ? (
+          <GameButton
+            label="¡Sudoku Completado! Jugar Nuevo"
+            icon="refresh"
+            variant="primary"
+            onPress={() => onNewGame(sudoku.difficulty)}
+          />
+        ) : isSudokuGameOver ? (
           <GameButton
             label="¡Perdiste las 3 vidas! Jugar Nuevo Sudoku"
             icon="reload"

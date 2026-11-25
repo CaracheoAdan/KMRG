@@ -176,62 +176,62 @@ export const scheduleDailyMessage = async (): Promise<void> => {
     if (!hasPermission) return;
 
     const messages = await getCachedMessages();
-    if (messages.length === 0) return;
-
     const now = new Date();
     const todayStr = toLocalDateString(now);
 
     // Cancelar solo las notificaciones programadas a futuro (no las ya mostradas en la barra)
     await Notifications.cancelAllScheduledNotificationsAsync();
 
-    // 1. Verificar si hay un mensaje programado para hoy aún no leído
-    const todayMessage = messages.find((m) => toLocalDateString(m.scheduled_date) === todayStr);
+    if (messages.length > 0) {
+      // 1. Verificar si hay un mensaje programado para hoy aún no leído
+      const todayMessage = messages.find((m) => toLocalDateString(m.scheduled_date) === todayStr);
 
-    if (todayMessage && !todayMessage.is_read) {
-      const targetTimeToday = new Date(now);
-      targetTimeToday.setHours(7, 0, 0, 0);
+      if (todayMessage && !todayMessage.is_read) {
+        const targetTimeToday = new Date(now);
+        targetTimeToday.setHours(7, 0, 0, 0);
 
-      if (now < targetTimeToday) {
-        await Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'KMRG ❤️',
-            body: 'Tienes un nuevo mensaje 💌',
-            sound: true,
-            data: { messageId: todayMessage.id },
-          },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.DATE,
-            date: targetTimeToday,
-            ...(Platform.OS === 'android' ? { channelId: 'daily-messages' } : {}),
-          },
-        });
+        if (now < targetTimeToday) {
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: 'KMRG ❤️',
+              body: 'Tienes un nuevo mensaje 💌',
+              sound: true,
+              data: { messageId: todayMessage.id },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: targetTimeToday,
+              ...(Platform.OS === 'android' ? { channelId: 'daily-messages' } : {}),
+            },
+          });
+        }
       }
-    }
 
-    // 2. Programar notificaciones anticipadas para mensajes futuros (a las 7:00 AM de cada fecha)
-    const futureMessages = messages
-      .filter((m) => toLocalDateString(m.scheduled_date) > todayStr)
-      .sort((a, b) =>
-        toLocalDateString(a.scheduled_date).localeCompare(toLocalDateString(b.scheduled_date))
-      );
+      // 2. Programar notificaciones anticipadas para mensajes futuros (a las 7:00 AM de cada fecha)
+      const futureMessages = messages
+        .filter((m) => toLocalDateString(m.scheduled_date) > todayStr)
+        .sort((a, b) =>
+          toLocalDateString(a.scheduled_date).localeCompare(toLocalDateString(b.scheduled_date))
+        );
 
-    for (const msg of futureMessages.slice(0, 60)) {
-      const scheduledDate = toLocalDateAtHour(msg.scheduled_date, 7);
+      for (const msg of futureMessages.slice(0, 60)) {
+        const scheduledDate = toLocalDateAtHour(msg.scheduled_date, 7);
 
-      if (scheduledDate > now) {
-        await Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'KMRG ❤️',
-            body: 'Tienes un nuevo mensaje 💌',
-            sound: true,
-            data: { messageId: msg.id },
-          },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.DATE,
-            date: scheduledDate,
-            ...(Platform.OS === 'android' ? { channelId: 'daily-messages' } : {}),
-          },
-        });
+        if (scheduledDate > now) {
+          await Notifications.scheduleNotificationAsync({
+            content: {
+              title: 'KMRG ❤️',
+              body: 'Tienes un nuevo mensaje 💌',
+              sound: true,
+              data: { messageId: msg.id },
+            },
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: scheduledDate,
+              ...(Platform.OS === 'android' ? { channelId: 'daily-messages' } : {}),
+            },
+          });
+        }
       }
     }
 
@@ -351,7 +351,7 @@ function getPartnerLabel(sender: string): string {
 /**
  * Detecta cambios entre el estado anterior y el nuevo estado sincronizado por `sender`,
  * y dispara automáticamente la notificación Push remota hacia el teléfono de la pareja.
- * Garantiza que TODA acción (notita, nota de voz, canción, libro de amor, juegos, cine, lugares)
+ * Garantiza que TODA acción (notita, canción, libro de amor, juegos, cine, lugares)
  * despierte el teléfono de la pareja de inmediato sin esperar a que abra la app.
  */
 export async function dispatchOutgoingSyncPushNotification(
@@ -391,25 +391,7 @@ export async function dispatchOutgoingSyncPushNotification(
         return;
       }
 
-      // 1b. Nota de voz nueva
-      const prevVoiceIds = new Set((prev.voiceNotes || []).map((v) => v.id));
-      const newVoice = (incHome.voiceNotes || []).find(
-        (v) => v.sender === sender && !prevVoiceIds.has(v.id)
-      );
-      if (newVoice) {
-        const key = `out_voice_${newVoice.id}`;
-        if (await markEventAsNotified(key)) {
-          await notifyPartnerPushByProfile(
-            sender,
-            `🎙️ Nota de voz de ${senderName}`,
-            `${senderName} te dejó una nueva nota de voz.`,
-            { type: 'VOICE_NOTE' }
-          );
-        }
-        return;
-      }
-
-      // 1c. Canción del día dedicada
+      // 1b. Canción del día dedicada
       const prevSongTime = new Date(prev.todaySong?.updatedAt || 0).getTime();
       const incSongTime = new Date(incHome.todaySong?.updatedAt || 0).getTime();
       if (
@@ -802,22 +784,7 @@ export async function processPartnerInteractionForNotification(
       return;
     }
 
-    // 2c. Nota de voz nueva
-    const prevVoiceIds = new Set((prev.voiceNotes || []).map((v) => v.id));
-    const newVoice = (incHome.voiceNotes || []).find(
-      (v) => v.sender === sender && !prevVoiceIds.has(v.id)
-    );
-    if (newVoice) {
-      await showInstantSystemNotification(
-        `🎙️ Nota de voz de ${senderName}`,
-        `${senderName} te dejó una nueva nota de voz.`,
-        `voice_${newVoice.id}`,
-        { type: 'VOICE_NOTE', sender }
-      );
-      return;
-    }
-
-    // 2d. Canción del día dedicada
+    // 2c. Canción del día dedicada
     const prevSongTime = new Date(prev.todaySong?.updatedAt || 0).getTime();
     const incSongTime = new Date(incHome.todaySong?.updatedAt || 0).getTime();
     if (

@@ -24,7 +24,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
-import { PressableScale, EmptyState } from '../components/ui/Kit';
+import { PressableScale, EmptyState, AvatarCircle } from '../components/ui/Kit';
 import * as ImagePicker from 'expo-image-picker';
 import { PhotoCalendar } from '../components/PhotoCalendar';
 import { DatePickerModal } from '../components/DatePickerModal';
@@ -33,6 +33,10 @@ import { Message, Milestone } from '../types';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { AppHeader } from '../components/AppHeader';
+import { MilestoneLightboxModal } from '../components/memories/MilestoneLightboxModal';
+import { MilestoneEditorModal } from '../components/memories/MilestoneEditorModal';
+import { MemoryLetterModal } from '../components/memories/MemoryLetterModal';
+import { SealedLetterPreviewModal } from '../components/memories/SealedLetterPreviewModal';
 import {
   getPastMessages,
   getCachedMilestones,
@@ -138,8 +142,8 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
             style={[
               styles.memoryCard,
               {
-                backgroundColor: colors.paper,
-                borderColor: colors.border,
+                backgroundColor: isSealed ? colors.surface : colors.paper,
+                borderColor: isSealed ? `${item.theme_color || primaryColor}45` : colors.border,
                 borderWidth: 1,
                 borderLeftColor: item.theme_color || primaryColor,
                 borderLeftWidth: 4,
@@ -147,16 +151,35 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
             ]}
           >
             {isSealed ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 }}>
-                <Ionicons name="lock-closed" size={14} color={colors.primary} />
-                <Text
-                  style={[
-                    styles.memoryContent,
-                    { color: colors.primary, fontWeight: '700', fontStyle: 'italic' },
-                  ]}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 }}>
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 17,
+                    backgroundColor: `${item.theme_color || primaryColor}18`,
+                    borderWidth: 1,
+                    borderColor: `${item.theme_color || primaryColor}38`,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  Sellada con candado hasta el {formattedDate}
-                </Text>
+                  <Ionicons name="lock-closed" size={15} color={item.theme_color || primaryColor} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: item.theme_color || primaryColor, letterSpacing: 0.4 }}>
+                    SOBRE SELLADO
+                  </Text>
+                  <Text
+                    style={[
+                      styles.memoryContent,
+                      { color: colors.textSecondary, fontWeight: '600', fontStyle: 'italic', marginTop: 1 },
+                    ]}
+                  >
+                    Se abre el {formattedDate}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
               </View>
             ) : (
               <>
@@ -217,7 +240,7 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
 export const MemoriesScreen: React.FC = () => {
   const { colors, isDark, primaryColor } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
-  const { profile, getDisplayName } = useProfile();
+  const { profile, getDisplayName, getAvatarUri } = useProfile();
   const currentProfile = profile || 'Karla';
   const karlaName = getDisplayName('Karla');
   const javierName = getDisplayName('Javier');
@@ -231,10 +254,12 @@ export const MemoriesScreen: React.FC = () => {
   // Modo de vista: 'timeline' (Línea de tiempo), 'album' (Álbum tipo Google Fotos), 'calendar' (Calendario mensual con fotos)
   const [viewMode, setViewMode] = useState<ViewMode>('album');
 
-  // Filtros y búsqueda de Álbum y Cartas
+  // Filtros y búsqueda desplegables de Álbum y Cartas (liberan espacio vertical por defecto)
+  const [showAlbumFilters, setShowAlbumFilters] = useState(false);
   const [albumSearch, setAlbumSearch] = useState('');
   const [albumAuthorFilter, setAlbumAuthorFilter] = useState<'all' | 'Karla' | 'Javier'>('all');
   const [albumSortOrder, setAlbumSortOrder] = useState<'desc' | 'asc'>('desc');
+  const [showLetterFilters, setShowLetterFilters] = useState(false);
   const [letterSearch, setLetterSearch] = useState('');
   const [letterFilter, setLetterFilter] = useState<'all' | 'photos' | 'sealed' | 'replied'>('all');
 
@@ -825,6 +850,10 @@ export const MemoriesScreen: React.FC = () => {
         ? '24.2%'
         : '19.2%';
 
+    const hasActiveAlbumFilter =
+      albumSearch.trim().length > 0 || albumAuthorFilter !== 'all' || albumSortOrder !== 'desc';
+    const nextGridCol = (albumColumns === 2 ? 3 : albumColumns === 3 ? 4 : albumColumns === 4 ? 5 : 2) as 2 | 3 | 4 | 5;
+
     return (
       <View
         style={styles.albumContainer}
@@ -832,7 +861,7 @@ export const MemoriesScreen: React.FC = () => {
         onTouchMove={handleAlbumTouchMove}
         onTouchEnd={handleAlbumTouchEnd}
       >
-        {/* Cabecera estilo Google Fotos con controles de zoom (2, 3, 4 o 5 fotos por fila) */}
+        {/* Barra compacta del Álbum: conteo + toggle cíclico de columnas + buscador desplegable */}
         <View style={[styles.albumToolbar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.albumDateHeader}>
             <View style={[styles.albumCountIconBadge, { backgroundColor: `${primaryColor}18` }]}>
@@ -845,56 +874,65 @@ export const MemoriesScreen: React.FC = () => {
             </Text>
           </View>
 
-          <View style={[styles.zoomControlsBar, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <TouchableOpacity
-              onPress={() =>
-                changeAlbumColumns(Math.min(5, albumColumns + 1) as 2 | 3 | 4 | 5)
-              }
-              disabled={albumColumns >= 5}
-              style={[styles.zoomStepBtn, albumColumns >= 5 && { opacity: 0.35 }]}
-              accessibilityLabel="Alejar álbum (más fotos por fila)"
+              onPress={() => changeAlbumColumns(nextGridCol)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                paddingHorizontal: 10,
+                height: 30,
+                borderRadius: 999,
+                backgroundColor: colors.surfaceAlt,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+              activeOpacity={0.75}
+              accessibilityLabel={`Cambiar cuadrícula del álbum (actualmente ${albumColumns} columnas)`}
             >
-              <Ionicons name="remove" size={14} color={colors.text} />
+              <Ionicons name="grid-outline" size={13} color={primaryColor} />
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.text }}>
+                {albumColumns} col
+              </Text>
             </TouchableOpacity>
 
-            {([2, 3, 4, 5] as const).map((cols) => {
-              const active = albumColumns === cols;
-              return (
-                <TouchableOpacity
-                  key={cols}
-                  onPress={() => changeAlbumColumns(cols)}
-                  style={[
-                    styles.zoomColChip,
-                    active && { backgroundColor: primaryColor },
-                  ]}
-                  accessibilityLabel={`${cols} fotos por fila`}
-                >
-                  <Text
-                    style={[
-                      styles.zoomColChipText,
-                      { color: active ? '#ffffff' : colors.textSecondary },
-                    ]}
-                  >
-                    {cols}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-
             <TouchableOpacity
-              onPress={() =>
-                changeAlbumColumns(Math.max(2, albumColumns - 1) as 2 | 3 | 4 | 5)
-              }
-              disabled={albumColumns <= 2}
-              style={[styles.zoomStepBtn, albumColumns <= 2 && { opacity: 0.35 }]}
-              accessibilityLabel="Acercar álbum (fotos más grandes)"
+              onPress={() => setShowAlbumFilters((v) => !v)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 10,
+                height: 30,
+                borderRadius: 999,
+                backgroundColor: showAlbumFilters || hasActiveAlbumFilter ? `${primaryColor}18` : colors.surfaceAlt,
+                borderWidth: 1,
+                borderColor: showAlbumFilters || hasActiveAlbumFilter ? primaryColor : colors.border,
+              }}
+              activeOpacity={0.75}
+              accessibilityLabel="Buscar y filtrar álbum"
             >
-              <Ionicons name="add" size={14} color={colors.text} />
+              <Ionicons
+                name={showAlbumFilters ? 'close' : 'search-outline'}
+                size={13}
+                color={showAlbumFilters || hasActiveAlbumFilter ? primaryColor : colors.textSecondary}
+              />
+              <Text
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: '700',
+                  color: showAlbumFilters || hasActiveAlbumFilter ? primaryColor : colors.textSecondary,
+                }}
+              >
+                Filtrar
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Buscador y filtros rápidos del Álbum */}
+        {/* Buscador y filtros desplegables del Álbum */}
+        {(showAlbumFilters || hasActiveAlbumFilter) && (
         <View style={styles.filterBlock}>
           <View style={[styles.searchBarBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Ionicons name="search-outline" size={14} color={colors.textMuted} />
@@ -964,6 +1002,7 @@ export const MemoriesScreen: React.FC = () => {
             </TouchableOpacity>
           </ScrollView>
         </View>
+        )}
 
         {groupedAlbumByMonth.length === 0 ? (
           <View style={styles.emptyFilterBox}>
@@ -1004,17 +1043,35 @@ export const MemoriesScreen: React.FC = () => {
           }
           renderItem={({ item: group }) => (
             <View style={styles.albumMonthSection}>
-              <View style={styles.albumMonthHeaderRow}>
-                <Text style={[styles.albumMonthTitle, { color: colors.text }]}>
+              <View style={[styles.albumMonthHeaderRow, { gap: 8 }]}>
+                <Text style={[styles.albumMonthTitle, { color: colors.text, fontFamily: SERIF_FONT }]}>
                   {group.label}
                 </Text>
-                <Text style={[styles.albumMonthCount, { color: colors.textMuted }]}>
-                  {group.items.length} {group.items.length === 1 ? 'foto' : 'fotos'}
-                </Text>
+                <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border }} />
+                <View
+                  style={{
+                    backgroundColor: `${primaryColor}14`,
+                    paddingHorizontal: 8,
+                    paddingVertical: 2,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text style={[styles.albumMonthCount, { color: primaryColor, fontWeight: '800' }]}>
+                    {group.items.length} {group.items.length === 1 ? 'foto' : 'fotos'}
+                  </Text>
+                </View>
               </View>
 
               <View style={[styles.albumGrid, { gap }]}>
-                {group.items.map((m) => (
+                {group.items.map((m) => {
+                  const authorRole =
+                    m.author === 'Karla' || m.author === 'Ella'
+                      ? 'Karla'
+                      : m.author === 'Javier'
+                        ? 'Javier'
+                        : null;
+                  const authorDisplay = resolveLetterPersonName(m.author);
+                  return (
                   <TouchableOpacity
                     key={m.id}
                     onPress={() => setSelectedMilestone(m)}
@@ -1022,7 +1079,7 @@ export const MemoriesScreen: React.FC = () => {
                       styles.albumGridItem,
                       {
                         width: itemWidthPct,
-                        borderRadius: albumColumns >= 4 ? 6 : albumColumns === 3 ? 10 : 14,
+                        borderRadius: albumColumns >= 4 ? 8 : albumColumns === 3 ? 12 : 16,
                       },
                     ]}
                     activeOpacity={0.88}
@@ -1035,15 +1092,40 @@ export const MemoriesScreen: React.FC = () => {
                       fadeDuration={0}
                     />
                     {albumColumns === 2 && m.author && (
-                      <View style={styles.albumAuthorBadge}>
-                        <Text style={styles.albumAuthorBadgeText}>
-                          {resolveLetterPersonName(m.author).charAt(0).toUpperCase()}
+                      <View style={{ position: 'absolute', top: 7, left: 7, zIndex: 3 }}>
+                        <AvatarCircle
+                          size={24}
+                          uri={authorRole ? getAvatarUri(authorRole) : null}
+                          name={authorDisplay}
+                          bgColor={authorRole === 'Karla' ? '#ec4899' : '#0284c7'}
+                          textColor="#ffffff"
+                          borderColor="rgba(255,255,255,0.9)"
+                          borderWidth={1.5}
+                          fontSize={10}
+                        />
+                      </View>
+                    )}
+                    {albumColumns === 2 && (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          top: 7,
+                          right: 7,
+                          backgroundColor: 'rgba(15, 23, 42, 0.58)',
+                          paddingHorizontal: 7,
+                          paddingVertical: 2.5,
+                          borderRadius: 999,
+                          zIndex: 3,
+                        }}
+                      >
+                        <Text style={{ fontSize: 9.5, fontWeight: '700', color: '#ffffff' }}>
+                          {formatDisplayDate(m.date, { day: 'numeric', month: 'short' })}
                         </Text>
                       </View>
                     )}
                     {albumColumns <= 3 && (
                       <LinearGradient
-                        colors={['transparent', 'rgba(0, 0, 0, 0.78)']}
+                        colors={['transparent', 'rgba(15, 10, 20, 0.78)']}
                         start={{ x: 0.5, y: 0 }}
                         end={{ x: 0.5, y: 1 }}
                         style={[
@@ -1054,25 +1136,29 @@ export const MemoriesScreen: React.FC = () => {
                         <Text
                           style={[
                             styles.albumItemTitle,
+                            albumColumns === 2 && { fontFamily: SERIF_FONT, fontSize: 12 },
                             albumColumns === 3 && { fontSize: 9.5 },
                           ]}
                           numberOfLines={1}
                         >
                           {m.title}
                         </Text>
-                        <Text
-                          style={[
-                            styles.albumItemDateText,
-                            albumColumns === 3 && { fontSize: 8 },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {formatDisplayDate(m.date, { day: 'numeric', month: 'short' })}
-                        </Text>
+                        {albumColumns === 3 && (
+                          <Text
+                            style={[
+                              styles.albumItemDateText,
+                              { fontSize: 8 },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {formatDisplayDate(m.date, { day: 'numeric', month: 'short' })}
+                          </Text>
+                        )}
                       </LinearGradient>
                     )}
                   </TouchableOpacity>
-                ))}
+                  );
+                })}
               </View>
             </View>
           )}
@@ -1109,11 +1195,37 @@ export const MemoriesScreen: React.FC = () => {
             </Text>
           </View>
           {currentCalendarMilestones.length === 0 ? (
-            <View style={styles.emptyDayBox}>
-              <Ionicons name="sparkles-outline" size={18} color={colors.textMuted} />
-              <Text style={styles.emptyDayText}>
-                Sin recuerdo guardado en esta fecha
-              </Text>
+            <View style={[styles.emptyDayBox, { flexDirection: 'column', gap: 10, paddingVertical: 18 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="sparkles-outline" size={18} color={colors.textMuted} />
+                <Text style={styles.emptyDayText}>
+                  Sin recuerdo guardado en esta fecha
+                </Text>
+              </View>
+              <PressableScale
+                onPress={() => {
+                  setEditingMilestone(null);
+                  setNewTitle('');
+                  setNewDate(selectedCalendarDate);
+                  setSelectedImageUri(null);
+                  setIsModalOpen(true);
+                }}
+                scaleTo={0.95}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: primaryColor,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                }}
+              >
+                <Ionicons name="add" size={15} color={colors.primaryOn} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primaryOn }}>
+                  Guardar recuerdo de este día
+                </Text>
+              </PressableScale>
             </View>
           ) : (
             <ScrollView
@@ -1165,6 +1277,8 @@ export const MemoriesScreen: React.FC = () => {
       );
     }
 
+    const hasActiveLetterFilter = letterSearch.trim().length > 0 || letterFilter !== 'all';
+
     return (
       <View style={styles.timelineFixedContainer}>
         <View style={[styles.timelineHeaderBanner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -1174,16 +1288,50 @@ export const MemoriesScreen: React.FC = () => {
             </View>
             <Text style={styles.sectionTitle}>Cartas Guardadas</Text>
           </View>
-          <View style={[styles.timelineCountPill, { backgroundColor: `${primaryColor}15` }]}>
-            <Text style={[styles.timelineCountText, { color: primaryColor }]}>
-              {filteredMemories.length === memories.length
-                ? `${memories.length} ${memories.length === 1 ? 'carta' : 'cartas'}`
-                : `${filteredMemories.length} de ${memories.length}`}
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={[styles.timelineCountPill, { backgroundColor: `${primaryColor}15` }]}>
+              <Text style={[styles.timelineCountText, { color: primaryColor }]}>
+                {filteredMemories.length === memories.length
+                  ? `${memories.length} ${memories.length === 1 ? 'carta' : 'cartas'}`
+                  : `${filteredMemories.length} de ${memories.length}`}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setShowLetterFilters((v) => !v)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 10,
+                height: 28,
+                borderRadius: 999,
+                backgroundColor: showLetterFilters || hasActiveLetterFilter ? `${primaryColor}18` : colors.surfaceAlt,
+                borderWidth: 1,
+                borderColor: showLetterFilters || hasActiveLetterFilter ? primaryColor : colors.border,
+              }}
+              activeOpacity={0.75}
+              accessibilityLabel="Buscar y filtrar cartas"
+            >
+              <Ionicons
+                name={showLetterFilters ? 'close' : 'search-outline'}
+                size={13}
+                color={showLetterFilters || hasActiveLetterFilter ? primaryColor : colors.textSecondary}
+              />
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color: showLetterFilters || hasActiveLetterFilter ? primaryColor : colors.textSecondary,
+                }}
+              >
+                Filtrar
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
-        {/* Buscador y filtros rápidos de Cartas */}
+        {/* Buscador y filtros desplegables de Cartas */}
+        {(showLetterFilters || hasActiveLetterFilter) && (
         <View style={[styles.filterBlock, { marginTop: 6 }]}>
           <View style={[styles.searchBarBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Ionicons name="search-outline" size={14} color={colors.textMuted} />
@@ -1240,6 +1388,7 @@ export const MemoriesScreen: React.FC = () => {
             })}
           </ScrollView>
         </View>
+        )}
 
         {filteredMemories.length === 0 ? (
           <View style={styles.emptyFilterBox}>
@@ -1299,19 +1448,25 @@ export const MemoriesScreen: React.FC = () => {
         <LinearGradient
           colors={
             isDark
-              ? ['rgba(255,255,255,0.06)', colors.surface]
-              : [colors.primaryLight, colors.surface]
+              ? ['#231a32', '#141020']
+              : [colors.primary, colors.primaryDark]
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={[styles.storyHeroCard, { borderColor: colors.border }]}
+          style={[
+            styles.storyHeroCard,
+            {
+              borderColor: isDark ? `${colors.primary}45` : colors.primary,
+              borderRadius: 22,
+            },
+          ]}
         >
           <View style={styles.headerRow}>
             <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={[styles.storyEyebrow, { color: colors.primary }]}>
+              <Text style={[styles.storyEyebrow, { color: 'rgba(255,255,255,0.84)' }]}>
                 NUESTRA HISTORIA • {daysTogether} DÍAS • {sortedAlbumMilestones.length} FOTOS • {memories.length} CARTAS
               </Text>
-              <Text style={styles.screenTitle} numberOfLines={1}>
+              <Text style={[styles.screenTitle, { color: '#ffffff' }]} numberOfLines={1}>
                 Cada Recuerdo Juntos
               </Text>
             </View>
@@ -1324,12 +1479,12 @@ export const MemoriesScreen: React.FC = () => {
                 setSelectedImageUri(null);
                 setIsModalOpen(true);
               }}
-              style={[styles.heroAddMemoryBtn, { backgroundColor: primaryColor }]}
+              style={[styles.heroAddMemoryBtn, { backgroundColor: '#ffffff' }]}
               scaleTo={0.94}
               accessibilityLabel="Agregar recuerdo"
             >
-              <Ionicons name="add" size={17} color={colors.primaryOn} />
-              <Text style={[styles.heroAddMemoryText, { color: colors.primaryOn }]}>Recuerdo</Text>
+              <Ionicons name="add" size={17} color={colors.primary} />
+              <Text style={[styles.heroAddMemoryText, { color: colors.primary }]}>Recuerdo</Text>
             </PressableScale>
           </View>
 
@@ -1337,40 +1492,40 @@ export const MemoriesScreen: React.FC = () => {
             <PressableScale
               onPress={() => void handleExportPrintableBookPdf()}
               disabled={isExportingBookPdf}
-              style={[styles.storyToolPill, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
               scaleTo={0.95}
               accessibilityLabel="Exportar Nuestro Libro en PDF"
             >
               {isExportingBookPdf ? (
-                <ActivityIndicator size="small" color="#8b5cf6" />
+                <ActivityIndicator size="small" color="#ffffff" />
               ) : (
-                <Ionicons name="book-outline" size={16} color="#8b5cf6" />
+                <Ionicons name="book-outline" size={16} color="#ffffff" />
               )}
-              <Text style={[styles.storyToolText, { color: colors.text }]} numberOfLines={1}>
+              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
                 Libro PDF
               </Text>
             </PressableScale>
 
             <PressableScale
               onPress={() => setIsLoveBookOpen(true)}
-              style={[styles.storyToolPill, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
               scaleTo={0.95}
               accessibilityLabel="Collage de Nuestro Amor"
             >
-              <Ionicons name="images" size={16} color="#f59e0b" />
-              <Text style={[styles.storyToolText, { color: colors.text }]} numberOfLines={1}>
+              <Ionicons name="images" size={16} color="#fde047" />
+              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
                 Collage
               </Text>
             </PressableScale>
 
             <PressableScale
               onPress={() => setIsTimeCapsuleOpen(true)}
-              style={[styles.storyToolPill, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
               scaleTo={0.95}
               accessibilityLabel="Cápsulas del Tiempo"
             >
-              <Ionicons name="hourglass" size={16} color={primaryColor} />
-              <Text style={[styles.storyToolText, { color: colors.text }]} numberOfLines={1}>
+              <Ionicons name="hourglass" size={16} color="#ffffff" />
+              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
                 Cápsulas
               </Text>
             </PressableScale>
@@ -1437,682 +1592,76 @@ export const MemoriesScreen: React.FC = () => {
         </View>
       )}
 
-      {/* Modal DETALLE DE LA TARJETA (Al darle click a un recuerdo, con Zoom y navegación Anterior/Siguiente) */}
-      <Modal
-        visible={Boolean(selectedMilestone)}
-        animationType="fade"
-        transparent={true}
-        onRequestClose={() => setSelectedMilestone(null)}
-      >
-        <View style={styles.detailModalOverlay}>
-          <View style={styles.detailCard}>
-            {selectedMilestone && (() => {
-              const navList = filteredAlbumMilestones.some((m) => m.id === selectedMilestone.id)
-                ? filteredAlbumMilestones
-                : sortedAlbumMilestones;
-              const currentIdx = navList.findIndex((m) => m.id === selectedMilestone.id);
-              const hasPrev = currentIdx > 0;
-              const hasNext = currentIdx >= 0 && currentIdx < navList.length - 1;
-              const authorLabel = resolveLetterPersonName(selectedMilestone.author);
+      {/* ================= MODALES MODULARES DE RECUERDOS ================= */}
+      <MilestoneLightboxModal
+        selectedMilestone={selectedMilestone}
+        onClose={() => setSelectedMilestone(null)}
+        onSelectMilestone={setSelectedMilestone}
+        filteredAlbumMilestones={filteredAlbumMilestones}
+        sortedAlbumMilestones={sortedAlbumMilestones}
+        photoZoomScale={photoZoomScale}
+        setPhotoZoomScale={setPhotoZoomScale}
+        primaryColor={primaryColor}
+        styles={styles}
+        resolveLetterPersonName={resolveLetterPersonName}
+        onShareMilestone={handleShareMilestone}
+        onEditMilestone={(target) => {
+          setEditingMilestone(target);
+          setNewTitle(target.title);
+          setNewDate(toLocalDateString(target.date));
+          setSelectedImageUri(target.image_url);
+          setSelectedMilestone(null);
+          setIsModalOpen(true);
+        }}
+        onDeleteMilestone={handleDeleteMilestone}
+      />
 
-              return (
-                <>
-                  <View
-                    style={styles.detailImageWrapper}
-                    onTouchStart={(e: any) => {
-                      const touches = e?.nativeEvent?.touches;
-                      if (touches && touches.length === 2) {
-                        const dx = touches[0].pageX - touches[1].pageX;
-                        const dy = touches[0].pageY - touches[1].pageY;
-                        photoPinchStartDistRef.current = Math.hypot(dx, dy);
-                        photoPinchBaseScaleRef.current = photoZoomScale;
-                      }
-                    }}
-                    onTouchMove={(e: any) => {
-                      const touches = e?.nativeEvent?.touches;
-                      if (
-                        touches &&
-                        touches.length === 2 &&
-                        photoPinchStartDistRef.current &&
-                        photoPinchStartDistRef.current > 0
-                      ) {
-                        const dx = touches[0].pageX - touches[1].pageX;
-                        const dy = touches[0].pageY - touches[1].pageY;
-                        const dist = Math.hypot(dx, dy);
-                        const ratio = dist / photoPinchStartDistRef.current;
-                        const nextScale = Math.min(3, Math.max(1, photoPinchBaseScaleRef.current * ratio));
-                        setPhotoZoomScale(Number(nextScale.toFixed(2)));
-                      }
-                    }}
-                    onTouchEnd={() => {
-                      photoPinchStartDistRef.current = null;
-                    }}
-                  >
-                    <Image
-                      source={{ uri: selectedMilestone.image_url }}
-                      style={[
-                        styles.detailImage,
-                        { transform: [{ scale: photoZoomScale }] },
-                      ]}
-                      resizeMode={photoZoomScale > 1 ? 'contain' : 'cover'}
-                    />
-
-                    {/* Barra superior del visor: Contador, Compartir y Cerrar */}
-                    <View style={styles.detailTopOverlayRow}>
-                      {currentIdx >= 0 ? (
-                        <View style={styles.detailCounterPill}>
-                          <Text style={styles.detailCounterText}>
-                            {currentIdx + 1} / {navList.length}
-                          </Text>
-                        </View>
-                      ) : (
-                        <View />
-                      )}
-
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <TouchableOpacity
-                          onPress={() => void handleShareMilestone(selectedMilestone)}
-                          style={styles.detailOverlayCircleBtn}
-                          accessibilityLabel="Compartir recuerdo"
-                        >
-                          <Ionicons name="share-outline" size={18} color="#ffffff" />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => setSelectedMilestone(null)}
-                          style={styles.detailOverlayCircleBtn}
-                          accessibilityLabel="Cerrar visor"
-                        >
-                          <Ionicons name="close" size={20} color="#ffffff" />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {/* Controles de Zoom sobre la foto (1x / 2x / 3x) */}
-                    <View style={styles.photoZoomBadgeRow}>
-                      {[1, 2, 3].map((scaleVal) => {
-                        const active = Math.round(photoZoomScale) === scaleVal;
-                        return (
-                          <TouchableOpacity
-                            key={scaleVal}
-                            onPress={() => setPhotoZoomScale(scaleVal)}
-                            style={[
-                              styles.photoZoomChip,
-                              active && { backgroundColor: primaryColor },
-                            ]}
-                          >
-                            <Text style={styles.photoZoomChipText}>{scaleVal}x</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-
-                    {/* Flechas para recorrer fotos en el visor */}
-                    {hasPrev && (
-                      <TouchableOpacity
-                        onPress={() => setSelectedMilestone(navList[currentIdx - 1])}
-                        style={[styles.detailNavArrow, { left: 10 }]}
-                        accessibilityLabel="Foto anterior"
-                      >
-                        <Ionicons name="chevron-back" size={20} color="#ffffff" />
-                      </TouchableOpacity>
-                    )}
-                    {hasNext && (
-                      <TouchableOpacity
-                        onPress={() => setSelectedMilestone(navList[currentIdx + 1])}
-                        style={[styles.detailNavArrow, { right: 10 }]}
-                        accessibilityLabel="Foto siguiente"
-                      >
-                        <Ionicons name="chevron-forward" size={20} color="#ffffff" />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  <View style={styles.detailBody}>
-                    <View style={styles.detailMetaRow}>
-                      <View style={styles.detailDateRow}>
-                        <Ionicons name="calendar-outline" size={15} color={primaryColor} />
-                        <Text style={styles.detailDate}>
-                          {formatDisplayDate(selectedMilestone.date, {
-                            weekday: 'long',
-                            day: 'numeric',
-                            month: 'long',
-                            year: 'numeric',
-                          })}
-                        </Text>
-                      </View>
-
-                      {authorLabel ? (
-                        <View style={[styles.detailAuthorPill, { backgroundColor: `${primaryColor}15` }]}>
-                          <Ionicons name="person" size={11} color={primaryColor} />
-                          <Text style={[styles.detailAuthorText, { color: primaryColor }]}>
-                            {authorLabel}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <Text style={styles.detailTitle}>{selectedMilestone.title}</Text>
-
-                    {/* Acciones: Editar, Borrar con doble confirmación y Cerrar */}
-                    <View style={styles.detailActionsRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            const target = selectedMilestone;
-                            setEditingMilestone(target);
-                            setNewTitle(target.title);
-                            setNewDate(toLocalDateString(target.date));
-                            setSelectedImageUri(target.image_url);
-                            setSelectedMilestone(null);
-                            setIsModalOpen(true);
-                          }}
-                          style={[
-                            styles.deleteMilestoneBtn,
-                            { backgroundColor: `${primaryColor}15`, borderColor: `${primaryColor}35`, borderWidth: 1 },
-                          ]}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="pencil" size={15} color={primaryColor} />
-                          <Text style={[styles.deleteMilestoneText, { color: primaryColor }]}>Editar</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => handleDeleteMilestone(selectedMilestone)}
-                          style={[styles.deleteMilestoneBtn, { borderColor: `${primaryColor}30` }]}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons name="trash-outline" size={16} color={primaryColor} />
-                          <Text style={[styles.deleteMilestoneText, { color: primaryColor }]}>Eliminar</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      <TouchableOpacity
-                        onPress={() => setSelectedMilestone(null)}
-                        style={styles.closeMilestoneBtn}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.closeMilestoneText}>Cerrar</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </>
-              );
-            })()}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Modal Agregar / Editar Recuerdo */}
-      <Modal
+      <MilestoneEditorModal
         visible={isModalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => {
+        onClose={() => {
           setEditingMilestone(null);
           setIsModalOpen(false);
         }}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalContent, { maxHeight: '90%' }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>
-                  {editingMilestone ? 'Editar Recuerdo' : 'Nuevo Recuerdo'}
-                </Text>
-                <Text style={styles.modalSubtitle}>Se sincronizará en ambos teléfonos</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setEditingMilestone(null);
-                  setIsModalOpen(false);
-                }}
-                style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceAlt }]}
-              >
-                <Ionicons name="close" size={20} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
+        editingMilestone={editingMilestone}
+        selectedImageUri={selectedImageUri}
+        onPickImage={handlePickImage}
+        newTitle={newTitle}
+        setNewTitle={setNewTitle}
+        newDate={newDate}
+        setNewDate={setNewDate}
+        showDatePicker={showDatePicker}
+        setShowDatePicker={setShowDatePicker}
+        isSaving={isSaving}
+        onSave={handleSaveMilestone}
+        colors={colors}
+        primaryColor={primaryColor}
+        styles={styles}
+      />
 
-            <ScrollView
-              ref={milestoneScrollRef}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 12 }}
-            >
+      <MemoryLetterModal
+        selectedLetter={selectedLetter}
+        onClose={() => setSelectedLetter(null)}
+        letterAnim={letterAnim}
+        homeState={homeState}
+        colors={colors}
+        primaryColor={primaryColor}
+        styles={styles}
+        resolveLetterPersonName={resolveLetterPersonName}
+        selectedReactionDraft={selectedReactionDraft}
+        setSelectedReactionDraft={setSelectedReactionDraft}
+        letterReplyInput={letterReplyInput}
+        setLetterReplyInput={setLetterReplyInput}
+        onSaveReaction={handleSaveSelectedLetterReaction}
+      />
 
-            <TouchableOpacity
-              onPress={handlePickImage}
-              style={[
-                styles.imagePickerBox,
-                selectedImageUri ? styles.imagePickerBoxFilled : null,
-              ]}
-              activeOpacity={0.8}
-            >
-              {selectedImageUri ? (
-                <View style={styles.imagePreviewContainer}>
-                  <Image source={{ uri: selectedImageUri }} style={styles.pickedImage} />
-                  <View style={styles.changeImageBadge}>
-                    <Ionicons name="camera" size={14} color="#ffffff" />
-                    <Text style={styles.changeImageText}>Cambiar foto</Text>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.emptyPickerContent}>
-                  <View style={[styles.pickerIconCircle, { backgroundColor: `${primaryColor}18` }]}>
-                    <Ionicons name="image-outline" size={28} color={primaryColor} />
-                  </View>
-                  <Text style={styles.pickerTitle}>Toca para elegir una foto</Text>
-                  <Text style={styles.pickerSubtitle}>De tu galería de fotos</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Título del momento</Text>
-              <TextInput
-                value={newTitle}
-                onChangeText={setNewTitle}
-                onFocus={() => setTimeout(() => milestoneScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                placeholder="Ej. Nuestro primer aniversario juntos"
-                placeholderTextColor={colors.textMuted}
-                style={styles.textInput}
-              />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Fecha del recuerdo</Text>
-              <TouchableOpacity
-                onPress={() => setShowDatePicker(true)}
-                style={styles.datePickerInputButton}
-                activeOpacity={0.8}
-              >
-                <View style={styles.datePickerInputLeft}>
-                  <View style={[styles.datePickerIconCircle, { backgroundColor: `${primaryColor}18` }]}>
-                    <Ionicons name="calendar" size={18} color={primaryColor} />
-                  </View>
-                  <View>
-                    <Text style={styles.datePickerSelectedText}>
-                      {formatDisplayDate(newDate, {
-                        weekday: 'short',
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                      })}
-                    </Text>
-                    <Text style={styles.datePickerHint}>Toca para cambiar de fecha</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <DatePickerModal
-              visible={showDatePicker}
-              value={newDate}
-              onSelect={(selected) => setNewDate(selected)}
-              onClose={() => setShowDatePicker(false)}
-              title="Fecha del recuerdo"
-            />
-
-            <View style={styles.modalActions}>
-              <TouchableOpacity
-                onPress={() => {
-                  setEditingMilestone(null);
-                  setIsModalOpen(false);
-                }}
-                style={styles.modalCancelBtn}
-                disabled={isSaving}
-              >
-                <Text style={styles.modalCancelText}>Cancelar</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleSaveMilestone}
-                style={[
-                  styles.modalSubmitBtn,
-                  { backgroundColor: primaryColor },
-                  isSaving && { opacity: 0.7 },
-                ]}
-                disabled={isSaving}
-              >
-                {isSaving ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <>
-                    <Ionicons name="heart" size={16} color="#ffffff" />
-                    <Text style={styles.modalSubmitText}>
-                      {editingMilestone ? 'Guardar cambios' : 'Guardar recuerdo'}
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Modal para Leer Carta Completa con Animación de Sobre Abierto */}
-      <Modal
-        visible={Boolean(selectedLetter)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedLetter(null)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.letterModalOverlay}
-        >
-          <Animated.View
-            style={[
-              styles.letterPaperCard,
-              {
-                backgroundColor: colors.paper,
-                borderColor: colors.border,
-                transform: [
-                  {
-                    scale: letterAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.85, 1],
-                    }),
-                  },
-                  {
-                    translateY: letterAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [40, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            {/* Cabecera del sobre / carta */}
-            <View
-              style={[
-                styles.letterModalHeaderFlap,
-                { backgroundColor: selectedLetter?.theme_color || primaryColor },
-              ]}
-            >
-              <Ionicons name="mail-open" size={16} color="#ffffff" />
-              <Text style={styles.letterModalFlapText}>
-                Carta del {selectedLetter ? formatDisplayDate(selectedLetter.scheduled_date) : ''}
-              </Text>
-            </View>
-
-            <View style={styles.letterModalBody}>
-              <View style={styles.letterHeaderDecor}>
-                <Ionicons
-                  name="heart"
-                  size={16}
-                  color={selectedLetter?.theme_color || primaryColor}
-                />
-                <Text style={[styles.letterRecipientText, { color: colors.textSecondary }]}>
-                  Para {resolveLetterPersonName(selectedLetter?.recipient)}
-                </Text>
-              </View>
-
-              <ScrollView
-                ref={selectedLetterScrollRef}
-                style={styles.letterScrollArea}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {(() => {
-                  const extra = selectedLetter ? homeState.letterExtras?.[selectedLetter.id] : undefined;
-                  const parsed = parseLetterContentAndPhoto(selectedLetter?.content, extra?.photoUrl);
-                  return (
-                    <>
-                      <Text
-                        style={[
-                          styles.letterFullContent,
-                          { color: colors.text, fontFamily: SERIF_FONT },
-                        ]}
-                      >
-                        {parsed.text}
-                      </Text>
-
-                      {parsed.photoUrl && (
-                        <View style={{ marginTop: 12, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
-                          <Image
-                            source={{ uri: parsed.photoUrl }}
-                            style={{ width: '100%', height: 200 }}
-                            resizeMode="cover"
-                          />
-                        </View>
-                      )}
-
-                      {/* Reacciones y nota de agradecimiento en la carta */}
-                      <View style={{ marginTop: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginBottom: 10 }}>
-                          {['❤️', '🥺', '🥰', '😭', '🔥', '✨'].map((emoji) => {
-                            const active = (selectedReactionDraft ?? extra?.reaction) === emoji;
-                            return (
-                              <TouchableOpacity
-                                key={emoji}
-                                onPress={() => {
-                                  setSelectedReactionDraft(emoji);
-                                  if (Platform.OS !== 'web') Vibration.vibrate(15);
-                                }}
-                                style={{
-                                  flex: 1,
-                                  paddingVertical: 6,
-                                  borderRadius: 10,
-                                  alignItems: 'center',
-                                  backgroundColor: active ? `${primaryColor}22` : colors.surfaceAlt,
-                                  borderWidth: 1,
-                                  borderColor: active ? primaryColor : colors.border,
-                                }}
-                              >
-                                <Text style={{ fontSize: 17 }}>{emoji}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TextInput
-                            value={letterReplyInput}
-                            onChangeText={setLetterReplyInput}
-                            onFocus={() => setTimeout(() => selectedLetterScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                            placeholder="Pegar nota de agradecimiento..."
-                            placeholderTextColor={colors.textMuted}
-                            style={{
-                              flex: 1,
-                              backgroundColor: colors.surfaceAlt,
-                              borderRadius: 10,
-                              paddingHorizontal: 10,
-                              paddingVertical: 7,
-                              fontSize: 12,
-                              color: colors.text,
-                              borderWidth: 1,
-                              borderColor: colors.border,
-                            }}
-                            maxLength={160}
-                          />
-                          <TouchableOpacity
-                            onPress={async () => {
-                              const finalReaction = selectedReactionDraft || extra?.reaction;
-                              await handleSaveSelectedLetterReaction(finalReaction || undefined, letterReplyInput);
-                              setSelectedLetter(null);
-                              if (Platform.OS !== 'web') Vibration.vibrate(25);
-                            }}
-                            style={{
-                              backgroundColor: selectedLetter?.theme_color || primaryColor,
-                              paddingHorizontal: 13,
-                              paddingVertical: 8,
-                              borderRadius: 10,
-                            }}
-                          >
-                            <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 11.5 }}>Pegar</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    </>
-                  );
-                })()}
-              </ScrollView>
-
-              <View style={styles.letterModalFooter}>
-                <Text style={[styles.letterAuthorText, { color: colors.textMuted }]}>
-                  Con amor, {resolveLetterPersonName(selectedLetter?.sender)}
-                </Text>
-                <PressableScale
-                  onPress={() => setSelectedLetter(null)}
-                  style={[
-                    styles.letterCloseBtn,
-                    { backgroundColor: selectedLetter?.theme_color || primaryColor },
-                  ]}
-                  scaleTo={0.94}
-                >
-                  <Text style={styles.letterCloseBtnText}>Guardar en Sobre</Text>
-                </PressableScale>
-              </View>
-            </View>
-          </Animated.View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Modal para Ver Detalles de Carta Sellada con Candado */}
-      <Modal
-        visible={Boolean(sealedLetterPreview)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSealedLetterPreview(null)}
-      >
-        <View style={styles.letterModalOverlay}>
-          <View
-            style={[
-              styles.sealedPreviewCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: `${sealedLetterPreview?.theme_color || primaryColor}45`,
-              },
-            ]}
-          >
-            {/* Halo con sobre sellado */}
-            <View
-              style={[
-                styles.sealedPreviewHalo,
-                {
-                  backgroundColor: `${sealedLetterPreview?.theme_color || primaryColor}15`,
-                  borderColor: `${sealedLetterPreview?.theme_color || primaryColor}35`,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.sealedPreviewInner,
-                  { backgroundColor: sealedLetterPreview?.theme_color || primaryColor },
-                ]}
-              >
-                <Ionicons name="lock-closed" size={28} color="#ffffff" />
-              </View>
-            </View>
-
-            <View
-              style={[
-                styles.sealedPreviewBadge,
-                {
-                  backgroundColor: `${sealedLetterPreview?.theme_color || primaryColor}18`,
-                  borderColor: `${sealedLetterPreview?.theme_color || primaryColor}40`,
-                },
-              ]}
-            >
-              <Ionicons
-                name="sparkles"
-                size={11}
-                color={sealedLetterPreview?.theme_color || primaryColor}
-              />
-              <Text
-                style={[
-                  styles.sealedPreviewBadgeText,
-                  { color: sealedLetterPreview?.theme_color || primaryColor },
-                ]}
-              >
-                CARTA SELLADA CON CANDADO
-              </Text>
-            </View>
-
-            <Text style={[styles.sealedPreviewTitle, { color: colors.text }]}>
-              Sorpresa Especial de Amor
-            </Text>
-
-            <Text style={[styles.sealedPreviewSub, { color: colors.textSecondary }]}>
-              Esta carta fue escrita por{' '}
-              <Text style={{ fontWeight: '800', color: colors.text }}>
-                {resolveLetterPersonName(sealedLetterPreview?.sender)}
-              </Text>{' '}
-              para abrirse el{' '}
-              <Text
-                style={{
-                  fontWeight: '800',
-                  color: sealedLetterPreview?.theme_color || primaryColor,
-                }}
-              >
-                {sealedLetterPreview ? formatDisplayDate(sealedLetterPreview.scheduled_date) : ''}
-              </Text>
-              .
-            </Text>
-
-            {/* Countdown chip */}
-            {(() => {
-              if (!sealedLetterPreview?.scheduled_date) return null;
-              const target = new Date(`${sealedLetterPreview.scheduled_date}T00:00:00`);
-              const diffMs = Math.max(0, target.getTime() - Date.now());
-              const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-              const label =
-                days <= 0
-                  ? '¡Se desbloquea hoy mismo!'
-                  : days === 1
-                  ? '¡Falta solo 1 día para descubrirla!'
-                  : `Faltan ${days} días para desbloquearla`;
-
-              return (
-                <View
-                  style={[
-                    styles.sealedCountdownPill,
-                    {
-                      backgroundColor: `${sealedLetterPreview?.theme_color || primaryColor}14`,
-                      borderColor: `${sealedLetterPreview?.theme_color || primaryColor}30`,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="time-outline"
-                    size={13}
-                    color={sealedLetterPreview?.theme_color || primaryColor}
-                  />
-                  <Text
-                    style={[
-                      styles.sealedCountdownText,
-                      { color: sealedLetterPreview?.theme_color || primaryColor },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </View>
-              );
-            })()}
-
-            <Text style={[styles.sealedPreviewDesc, { color: colors.textMuted }]}>
-              El candado se abrirá automáticamente en la fecha indicada. ¡La magia y la espera
-              valdrán la pena!
-            </Text>
-
-            <PressableScale
-              onPress={() => setSealedLetterPreview(null)}
-              style={[
-                styles.sealedCloseBtn,
-                { backgroundColor: sealedLetterPreview?.theme_color || primaryColor },
-              ]}
-              scaleTo={0.96}
-            >
-              <Text style={styles.sealedCloseBtnText}>Esperar con ilusión 💕</Text>
-            </PressableScale>
-          </View>
-        </View>
-      </Modal>
+      <SealedLetterPreviewModal
+        sealedLetterPreview={sealedLetterPreview}
+        onClose={() => setSealedLetterPreview(null)}
+        colors={colors}
+        primaryColor={primaryColor}
+        styles={styles}
+        resolveLetterPersonName={resolveLetterPersonName}
+      />
 
       {/* Modal El Libro de Nuestro Amor */}
       <LoveBookModal

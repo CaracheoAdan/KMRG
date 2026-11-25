@@ -17,7 +17,9 @@ import {
   ScrollView,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
+import { triggerLightTap, triggerSoftSuccess } from '../utils/haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -134,6 +136,63 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   }, []);
   const [sentLetters, setSentLetters] = useState<Message[]>([]);
   const [previewSentLetter, setPreviewSentLetter] = useState<Message | null>(null);
+  const [isDraftPreviewOpen, setIsDraftPreviewOpen] = useState(false);
+  const [draftSavedHint, setDraftSavedHint] = useState(false);
+  const hasHydratedDraftRef = useRef(false);
+  const draftStorageKey = `@kmrg_letter_draft_${profile}`;
+
+  // Restaurar borrador pendiente al abrir la pantalla
+  useEffect(() => {
+    let active = true;
+    hasHydratedDraftRef.current = false;
+    void AsyncStorage.getItem(draftStorageKey)
+      .then((raw) => {
+        if (!active || !raw) {
+          hasHydratedDraftRef.current = true;
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.content === 'string' && parsed.content.trim().length > 0) {
+            setContent((prev) => (prev.trim().length === 0 ? parsed.content : prev));
+            if (typeof parsed.themeColor === 'string') setThemeColor(parsed.themeColor);
+            if (typeof parsed.scheduledDate === 'string' && parsed.scheduledDate >= getTodayString()) {
+              setScheduledDate(parsed.scheduledDate);
+            }
+            setDraftSavedHint(true);
+          }
+        } catch {}
+        hasHydratedDraftRef.current = true;
+      })
+      .catch(() => {
+        hasHydratedDraftRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, [draftStorageKey]);
+
+  // Autoguardado silencioso mientras se redacta una carta nueva
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current || editingMessageId) return;
+    const timer = setTimeout(() => {
+      if (!content.trim()) {
+        setDraftSavedHint(false);
+        void AsyncStorage.removeItem(draftStorageKey);
+        return;
+      }
+      void AsyncStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          content,
+          themeColor,
+          scheduledDate,
+          savedAt: new Date().toISOString(),
+        }),
+      ).then(() => setDraftSavedHint(true));
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [content, themeColor, scheduledDate, editingMessageId, draftStorageKey]);
 
   const loadSentLetters = async (userProfile: UserProfile) => {
     try {
@@ -381,6 +440,9 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           );
 
           setIsSealingEnvelope(true);
+          triggerSoftSuccess();
+          setDraftSavedHint(false);
+          void AsyncStorage.removeItem(draftStorageKey);
           Animated.sequence([
             Animated.timing(sealAnim, {
               toValue: 1,
@@ -423,31 +485,37 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <LinearGradient
           colors={
             isDark
-              ? ['rgba(255,255,255,0.06)', colors.surface]
-              : [colors.primaryLight, colors.surface]
+              ? ['#231a32', '#141020']
+              : [colors.primary, colors.primaryDark]
           }
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={[styles.writeHeroBanner, { borderColor: colors.border }]}
+          style={[
+            styles.writeHeroBanner,
+            {
+              borderColor: isDark ? `${colors.primary}45` : colors.primary,
+              borderRadius: 22,
+            },
+          ]}
         >
           <View style={styles.writeHeroTop}>
-            <View style={[styles.recipientAvatarRing, { borderColor: `${themeColor}55` }]}>
+            <View style={[styles.recipientAvatarRing, { borderColor: 'rgba(255,255,255,0.65)' }]}>
               <MiniPartnerAvatar
                 uri={recipientAvatarUri}
                 name={recipientDisplay}
                 size={40}
-                bgColor={colors.primaryLight}
-                textColor={colors.primary}
+                bgColor="rgba(255,255,255,0.22)"
+                textColor="#ffffff"
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.writeHeroEyebrow, { color: colors.primary }]}>
+              <Text style={[styles.writeHeroEyebrow, { color: 'rgba(255,255,255,0.82)' }]}>
                 {editingMessageId ? 'EDITANDO CARTA' : 'BUZÓN DE AMOR'}
               </Text>
-              <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+              <Text style={[styles.title, { color: '#ffffff' }]} numberOfLines={1}>
                 Para {recipientDisplay}
               </Text>
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+              <Text style={[styles.subtitle, { color: 'rgba(255,255,255,0.82)' }]} numberOfLines={1}>
                 {editingMessageId
                   ? isTodaySelected
                     ? 'Modificando tu carta de hoy'
@@ -457,7 +525,7 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             </View>
           </View>
 
-          <View style={[styles.tabSwitch, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[styles.tabSwitch, { backgroundColor: 'rgba(255,255,255,0.16)', borderColor: 'rgba(255,255,255,0.28)' }]}>
             <PressableScale
               onPress={() => {
                 if (editingMessageId) setEditingMessageId(null);
@@ -466,22 +534,22 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               style={[
                 styles.tabBtn,
                 activeTab === 'write'
-                  ? { backgroundColor: primaryColor }
-                  : { backgroundColor: colors.surfaceAlt },
+                  ? { backgroundColor: '#ffffff' }
+                  : { backgroundColor: 'transparent' },
               ]}
               scaleTo={0.96}
             >
               <Ionicons
                 name={activeTab === 'write' ? 'create-outline' : 'pencil'}
                 size={16}
-                color={activeTab === 'write' ? colors.primaryOn : colors.textMuted}
+                color={activeTab === 'write' ? colors.primary : 'rgba(255,255,255,0.85)'}
               />
               <Text
                 style={[
                   styles.tabBtnText,
                   activeTab === 'write'
-                    ? { color: colors.primaryOn, fontWeight: '800' }
-                    : { color: colors.textSecondary },
+                    ? { color: colors.primary, fontWeight: '800' }
+                    : { color: 'rgba(255,255,255,0.9)' },
                 ]}
               >
                 Escribir
@@ -494,22 +562,22 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               style={[
                 styles.tabBtn,
                 activeTab === 'sent'
-                  ? { backgroundColor: primaryColor }
-                  : { backgroundColor: colors.surfaceAlt },
+                  ? { backgroundColor: '#ffffff' }
+                  : { backgroundColor: 'transparent' },
               ]}
               scaleTo={0.96}
             >
               <Ionicons
                 name={activeTab === 'sent' ? 'mail-open' : 'mail-outline'}
                 size={16}
-                color={activeTab === 'sent' ? colors.primaryOn : colors.textMuted}
+                color={activeTab === 'sent' ? colors.primary : 'rgba(255,255,255,0.85)'}
               />
               <Text
                 style={[
                   styles.tabBtnText,
                   activeTab === 'sent'
-                    ? { color: colors.primaryOn, fontWeight: '800' }
-                    : { color: colors.textSecondary },
+                    ? { color: colors.primary, fontWeight: '800' }
+                    : { color: 'rgba(255,255,255,0.9)' },
                 ]}
               >
                 Enviadas ({sentLetters.length})
@@ -580,13 +648,21 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </View>
 
               {/* Encabezado decorativo de la carta */}
-              <View style={styles.paperHeader}>
+              <View style={[styles.paperHeader, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Ionicons name="heart" size={14} color={themeColor} />
                   <Text style={[styles.paperRecipient, { color: colors.text }]}>
                     Querid{recipient === 'Karla' ? 'a' : 'o'} {recipientDisplay}:
                   </Text>
                 </View>
+                {draftSavedHint && !editingMessageId && content.trim().length > 0 ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Ionicons name="checkmark-circle-outline" size={12} color={colors.success} />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.success }}>
+                      Borrador guardado
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* Área de texto en la hoja */}
@@ -631,27 +707,55 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 </View>
               )}
 
-              {/* Pie de la hoja: botón para adjuntar foto + contador */}
-              <View style={[styles.paperFooter, { justifyContent: 'space-between', alignItems: 'center' }]}>
-                <TouchableOpacity
-                  onPress={() => void handlePickLetterPhoto()}
-                  style={[
-                    styles.attachPhotoPill,
-                    {
-                      backgroundColor: `${themeColor}18`,
-                      borderColor: `${themeColor}45`,
-                    },
-                  ]}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="camera" size={14} color={themeColor} />
-                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: themeColor }}>
-                    {selectedPhotoUri ? 'Cambiar foto' : 'Adjuntar foto'}
-                  </Text>
-                </TouchableOpacity>
+              {/* Pie de la hoja: botón para adjuntar foto + vista previa + contador */}
+              <View style={[styles.paperFooter, { justifyContent: 'space-between', alignItems: 'center', gap: 8 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <TouchableOpacity
+                    onPress={() => void handlePickLetterPhoto()}
+                    style={[
+                      styles.attachPhotoPill,
+                      {
+                        backgroundColor: `${themeColor}18`,
+                        borderColor: `${themeColor}45`,
+                      },
+                    ]}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Adjuntar foto a la carta"
+                  >
+                    <Ionicons name="camera" size={14} color={themeColor} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: themeColor }}>
+                      {selectedPhotoUri ? 'Cambiar foto' : 'Adjuntar foto'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {content.trim().length > 0 ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        triggerLightTap();
+                        setIsDraftPreviewOpen(true);
+                      }}
+                      style={[
+                        styles.attachPhotoPill,
+                        {
+                          backgroundColor: colors.surfaceAlt,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Ver vista previa de la carta"
+                    >
+                      <Ionicons name="eye-outline" size={14} color={colors.textSecondary} />
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textSecondary }}>
+                        Vista previa
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
                 <Text style={[styles.paperCharCounter, { color: colors.textMuted }]}>
                   {content.length > 0
-                    ? `${wordCount} ${wordCount === 1 ? 'palabra' : 'palabras'} • ${content.length}`
+                    ? `${wordCount} ${wordCount === 1 ? 'palabra' : 'palabras'}`
                     : 'Escribe con el corazón'}
                 </Text>
               </View>
@@ -1341,6 +1445,78 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </View>
             );
           })()}
+        </View>
+      </Modal>
+      {/* Modal de Vista Previa de Borrador antes de enviar */}
+      <Modal
+        visible={isDraftPreviewOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDraftPreviewOpen(false)}
+      >
+        <View style={styles.sealingOverlay}>
+          <View
+            style={[
+              styles.sealedSuccessCard,
+              {
+                backgroundColor: colors.paper,
+                borderColor: `${themeColor}55`,
+                borderWidth: 1.5,
+                maxHeight: '82%',
+              },
+            ]}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="sparkles" size={15} color={themeColor} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: themeColor }}>
+                  ASÍ LA VERÁ {recipientDisplay.toUpperCase()}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsDraftPreviewOpen(false)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar vista previa"
+              >
+                <Ionicons name="close" size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ width: '100%' }} showsVerticalScrollIndicator={false}>
+              {selectedPhotoUri ? (
+                <Image
+                  source={{ uri: selectedPhotoUri }}
+                  style={{ width: '100%', height: 180, borderRadius: 14, marginBottom: 12 }}
+                  resizeMode="cover"
+                />
+              ) : null}
+              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted, marginBottom: 8 }}>
+                {isTodaySelected
+                  ? 'Entrega hoy mismo'
+                  : `Programada para el ${formatDisplayDate(scheduledDate, { day: 'numeric', month: 'long', year: 'numeric' })}`}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 16.5,
+                  lineHeight: 25,
+                  fontFamily: SERIF_FONT,
+                  color: colors.text,
+                  marginBottom: 14,
+                }}
+              >
+                “{content.trim()}”
+              </Text>
+            </ScrollView>
+
+            <PressableScale
+              onPress={() => setIsDraftPreviewOpen(false)}
+              style={[styles.sealedDoneBtn, { backgroundColor: themeColor, width: '100%', paddingVertical: 11, marginTop: 8 }]}
+              scaleTo={0.96}
+            >
+              <Text style={styles.sealedDoneBtnText}>Seguir editando</Text>
+            </PressableScale>
+          </View>
         </View>
       </Modal>
     </SafeAreaView>

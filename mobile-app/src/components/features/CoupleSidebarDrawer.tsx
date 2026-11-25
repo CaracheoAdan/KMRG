@@ -8,10 +8,13 @@ import {
   Modal,
   Animated,
   Dimensions,
+  PanResponder,
   Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
+import { AvatarCircle } from '../ui/Kit';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useProfile } from '../../contexts/ProfileContext';
 import { useCoupleFeatures, CoupleFeatureKey } from '../../contexts/CoupleFeaturesContext';
@@ -63,13 +66,6 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
         subtitle: 'Nuestra melodía especial y dedicatoria',
         icon: 'musical-notes',
         color: '#10b981',
-      },
-      {
-        key: 'voice_notes',
-        title: 'Notas de Voz',
-        subtitle: 'Mensajitos de audio con amor',
-        icon: 'mic',
-        color: '#3b82f6',
       },
       {
         key: 'gratitude',
@@ -137,6 +133,20 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
         icon: 'cake',
         color: '#e11d48',
       },
+      {
+        key: 'pochito_achievements',
+        title: 'Logros de Pochito',
+        subtitle: 'Nivel, XP y recompensas de pareja',
+        icon: 'trophy',
+        color: '#eab308',
+      },
+      {
+        key: 'global_search',
+        title: 'Buscador Global',
+        subtitle: 'Encuentra cartas, fotos, cine y lugares',
+        icon: 'search',
+        color: '#3b82f6',
+      },
     ],
   },
   {
@@ -152,9 +162,16 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
       {
         key: 'backup',
         title: 'Respaldo y Datos',
-        subtitle: 'Copia de seguridad en la nube',
+        subtitle: 'Copia de seguridad protegida',
         icon: 'cloud-upload-outline',
         color: '#14b8a6',
+      },
+      {
+        key: 'help_guide',
+        title: 'Guía Rápida y Ayuda',
+        subtitle: 'Consejos, privacidad y uso sin internet',
+        icon: 'help-circle',
+        color: '#0ea5e9',
       },
     ],
   },
@@ -162,7 +179,7 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
 
 export const CoupleSidebarDrawer: React.FC = () => {
   const { colors, primaryColor } = useTheme();
-  const { profile, getDisplayName } = useProfile();
+  const { profile, getDisplayName, getAvatarUri } = useProfile();
   const insets = useSafeAreaInsets();
   const { isSidebarOpen, closeSidebar, openFeature, homeState, markFeatureAsSeen } =
     useCoupleFeatures();
@@ -243,6 +260,22 @@ export const CoupleSidebarDrawer: React.FC = () => {
     });
   };
 
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
+  // Gesto swipe-left para cerrar el cajón con el pulgar
+  const drawerPanResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        gesture.dx < -12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+      onPanResponderRelease: (_evt, gesture) => {
+        if (gesture.dx < -55 || gesture.vx < -0.6) {
+          handleCloseRef.current();
+        }
+      },
+    }),
+  ).current;
+
   const handleSelectFeature = (key: CoupleFeatureKey) => {
     void markFeatureAsSeen(key);
     Animated.timing(animSlide, {
@@ -287,56 +320,80 @@ export const CoupleSidebarDrawer: React.FC = () => {
 
         {/* Panel lateral deslizante */}
         <Animated.View
+          {...drawerPanResponder.panHandlers}
           style={[
             styles.drawerContainer,
             {
               width: DRAWER_WIDTH,
-              backgroundColor: colors.surface,
+              backgroundColor: colors.background,
               transform: [{ translateX }],
-              paddingTop: insets.top,
               paddingBottom: insets.bottom,
             },
           ]}
         >
-          {/* Encabezado del cajón */}
-          <View style={[styles.headerSection, { borderBottomColor: colors.border }]}>
+          {/* Encabezado Hero con Gradiente Editorial y Fotos Reales de Pareja */}
+          <LinearGradient
+            colors={[primaryColor, colors.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.headerSection, { paddingTop: insets.top + 18 }]}
+          >
             <View style={styles.headerTopRow}>
-              {/* Círculos entrelazados de la pareja */}
               <View style={styles.coupleAvatarsBadge}>
-                <View style={[styles.avatarCircle, { backgroundColor: primaryColor }]}>
-                  <Text style={[styles.avatarInitial, { color: '#ffffff' }]}>
-                    {myName.charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-                <View style={[styles.avatarCircleOverlap, { backgroundColor: '#f43f5e' }]}>
-                  <Text style={[styles.avatarInitial, { color: '#ffffff' }]}>
-                    {partnerName.charAt(0).toUpperCase()}
-                  </Text>
-                </View>
+                <AvatarCircle
+                  size={40}
+                  uri={getAvatarUri(currentProfile)}
+                  name={myName}
+                  bgColor="rgba(255,255,255,0.24)"
+                  textColor={colors.primaryOn}
+                  borderColor="#ffffff"
+                  borderWidth={2}
+                />
+                <AvatarCircle
+                  size={40}
+                  uri={getAvatarUri(partnerRole)}
+                  name={partnerName}
+                  bgColor="rgba(255,255,255,0.24)"
+                  textColor={colors.primaryOn}
+                  borderColor="#ffffff"
+                  borderWidth={2}
+                  style={{ marginLeft: -12 }}
+                />
                 <View style={styles.heartMiniBadge}>
-                  <Ionicons name="heart" size={10} color="#e11d48" />
+                  <Ionicons name="heart" size={11} color={primaryColor} />
                 </View>
               </View>
 
               <TouchableOpacity
                 onPress={handleClose}
-                style={[styles.closeBtn, { backgroundColor: colors.surfaceAlt }]}
+                style={[styles.closeBtn, { backgroundColor: 'rgba(255,255,255,0.22)' }]}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityLabel="Cerrar barra lateral"
               >
-                <Ionicons name="close" size={18} color={colors.textSecondary} />
+                <Ionicons name="close" size={18} color={colors.primaryOn} />
               </TouchableOpacity>
             </View>
 
             <View style={styles.headerTitles}>
-              <Text style={[styles.mainDrawerTitle, { color: colors.text }]}>
+              <Text style={[styles.mainDrawerTitle, { color: colors.primaryOn }]}>
                 Nuestro Rincón
               </Text>
-              <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-                {timeTogether.totalDays} días juntos • Racha de {streak} 🔥
-              </Text>
+              <View style={styles.drawerStatsRow}>
+                <View style={styles.drawerStatChip}>
+                  <Ionicons name="heart" size={11} color={colors.primaryOn} />
+                  <Text style={[styles.drawerStatChipText, { color: colors.primaryOn }]}>
+                    {timeTogether.totalDays} días juntos
+                  </Text>
+                </View>
+                <View style={styles.drawerStatChip}>
+                  <Ionicons name="flame" size={11} color={colors.primaryOn} />
+                  <Text style={[styles.drawerStatChipText, { color: colors.primaryOn }]}>
+                    Racha {streak}d
+                  </Text>
+                </View>
+              </View>
             </View>
-          </View>
+          </LinearGradient>
 
           {/* Lista scrollable de todas las herramientas */}
           <ScrollView
@@ -350,7 +407,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
                   {cat.title}
                 </Text>
 
-                <View style={[styles.categoryCard, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+                <View style={[styles.categoryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                   {cat.items.map((item, iIdx) => {
                     const isLast = iIdx === cat.items.length - 1;
 
@@ -491,18 +548,19 @@ const styles = StyleSheet.create({
   },
   drawerContainer: {
     height: '100%',
+    borderTopRightRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 4, height: 0 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    elevation: 16,
+    shadowOffset: { width: 6, height: 0 },
+    shadowOpacity: 0.24,
+    shadowRadius: 22,
+    elevation: 20,
   },
   headerSection: {
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 12,
+    paddingBottom: 18,
+    gap: 14,
   },
   headerTopRow: {
     flexDirection: 'row',
@@ -513,44 +571,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     position: 'relative',
-    width: 60,
-    height: 36,
   },
-  avatarCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  drawerStatsRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    zIndex: 1,
+    gap: 8,
+    marginTop: 4,
+    flexWrap: 'wrap',
   },
-  avatarCircleOverlap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  drawerStatChip: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    position: 'absolute',
-    left: 20,
-    zIndex: 2,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.32)',
   },
-  avatarInitial: {
-    fontSize: 14,
-    fontWeight: '800',
+  drawerStatChipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   heartMiniBadge: {
     position: 'absolute',
     bottom: -2,
-    left: 17,
+    left: 29,
     backgroundColor: '#ffffff',
-    borderRadius: 8,
-    padding: 2,
+    borderRadius: 10,
+    padding: 3,
     zIndex: 3,
-    elevation: 2,
+    elevation: 3,
   },
   closeBtn: {
     width: 32,
@@ -591,9 +643,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   categoryCard: {
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 20,
+    borderWidth: 1,
     overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
   },
   itemRow: {
     flexDirection: 'row',

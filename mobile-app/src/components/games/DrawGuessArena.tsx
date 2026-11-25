@@ -20,6 +20,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { UserProfile, DrawGuessState, DrawGuessStroke, DrawGuessRoundRecord } from '../../types';
 import { useProfile } from '../../contexts/ProfileContext';
+import { useTheme } from '../../contexts/ThemeContext';
 import {
   DrawGuessCanvas,
   CANVAS_COLORS,
@@ -42,8 +43,10 @@ import {
 import { GameButton } from './common/GameButton';
 import { GAMES_THEME, triggerGameHaptic } from '../../theme/gamesTheme';
 import { supabase } from '../../config/supabase';
-import { addLocalMilestone } from '../../services/StorageService';
+import { addLocalMilestone, toLocalDateString } from '../../services/StorageService';
 import { createSupabaseMilestone } from '../../services/SupabaseService';
+import { SupabaseMediaService } from '../../services/SupabaseMediaService';
+import { captureRef } from 'react-native-view-shot';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
@@ -94,6 +97,7 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
   onBack,
   onOpenScoreBreakdown,
 }) => {
+  const { colors, isDark } = useTheme();
   const gameState: DrawGuessState = useMemo(() => {
     const raw: Partial<DrawGuessState> = rawGameState || {};
     const phase = (!raw.phase || raw.phase === 'idle') ? 'choosing_word' : raw.phase;
@@ -814,38 +818,92 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       correctGuessesJavier: 0,
       roundsHistory: [],
       winner: null,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), (Number(gameState.updatedAt) || 0) + 1),
+      version: (gameState.version || 0) + 1,
     });
   };
 
-  // Guardar dibujo en recuerdos
+  const canvasCaptureRef = useRef<React.ComponentRef<typeof View> | null>(null);
+  const replayIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const replayTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasSavedCurrentDrawing, setHasSavedCurrentDrawing] = useState(false);
+
+  const stopReplay = useCallback(() => {
+    if (replayIntervalRef.current) {
+      clearInterval(replayIntervalRef.current);
+      replayIntervalRef.current = null;
+    }
+    if (replayTimeoutRef.current) {
+      clearTimeout(replayTimeoutRef.current);
+      replayTimeoutRef.current = null;
+    }
+    setIsReplaying(false);
+  }, []);
+
+  useEffect(() => {
+    setHasSavedCurrentDrawing(false);
+    stopReplay();
+  }, [gameState.currentRound, gameState.phase, stopReplay]);
+
+  useEffect(() => {
+    return () => {
+      if (replayIntervalRef.current) clearInterval(replayIntervalRef.current);
+      if (replayTimeoutRef.current) clearTimeout(replayTimeoutRef.current);
+    };
+  }, []);
+
+  // Guardar imagen real del dibujo en Recuerdos (Álbum compartido + Supabase Storage)
   const handleSaveDrawingToMemories = async () => {
-    if (isSavingDrawing || localStrokes.length === 0) return;
+    if (isSavingDrawing || hasSavedCurrentDrawing || localStrokes.length === 0) return;
     setIsSavingDrawing(true);
     void triggerGameHaptic('success');
 
     try {
       const revealedWord = gameState.selectedWord || gameState.drawerWord || 'Dibujo';
-      const caption = `Dibujo de ${drawerDisplayName} adivinado por ${guesserDisplayName}: "${revealedWord}"`;
-      const dateStr = new Date().toISOString();
+      const title = `🎨 ${revealedWord} (${drawerDisplayName})`;
+      const dateStr = toLocalDateString(new Date());
 
-      await addLocalMilestone({
-        id: `dg_${Date.now()}`,
-        title: `Dibuja y Adivina: ${revealedWord}`,
-        description: caption,
+      let capturedImageUrl = '';
+      if (canvasCaptureRef.current) {
+        try {
+          const dataUri = await captureRef(canvasCaptureRef as any, {
+            format: 'png',
+            quality: 0.95,
+            result: 'data-uri',
+          });
+          if (dataUri && typeof dataUri === 'string') {
+            const uploadedUrl = await SupabaseMediaService.uploadPhoto(dataUri, 'memories').catch(() => null);
+            capturedImageUrl = uploadedUrl && uploadedUrl.startsWith('http') ? uploadedUrl : dataUri;
+          }
+        } catch (capErr) {
+          console.warn('[DrawGuess] Error capturando imagen del lienzo:', capErr);
+        }
+      }
+
+      if (!capturedImageUrl) {
+        setIsSavingDrawing(false);
+        return;
+      }
+
+      const remoteRes = await createSupabaseMilestone({
+        author: currentProfile,
+        title,
         date: dateStr,
-        category: 'Juegos',
-      } as any);
+        image_url: capturedImageUrl,
+      }).catch(() => ({ success: false }));
 
-      await createSupabaseMilestone({
-        title: `Dibuja y Adivina: ${revealedWord}`,
-        description: caption,
-        date: dateStr,
-        category: 'Juegos',
-      } as any).catch(() => null);
+      if (!remoteRes?.success) {
+        await addLocalMilestone({
+          author: currentProfile,
+          title,
+          date: dateStr,
+          image_url: capturedImageUrl,
+        });
+      }
 
+      setHasSavedCurrentDrawing(true);
       setSavedSuccessToast(true);
-      setTimeout(() => setSavedSuccessToast(false), 2500);
+      setTimeout(() => setSavedSuccessToast(false), 2800);
     } catch {
       // Ignorar fallo
     } finally {
@@ -853,22 +911,31 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
     }
   };
 
-  // Reproducción animada trazo a trazo
+  // Reproducción animada trazo a trazo (oculta el modal de fin de ronda mientras reproduce)
   const handleStartReplay = () => {
     if (isReplaying || localStrokes.length === 0) return;
+    stopReplay();
+    const strokesSnapshot = [...localStrokes];
     setIsReplaying(true);
     setReplayStrokes([]);
     let currentIdx = 0;
 
-    const interval = setInterval(() => {
-      if (currentIdx < localStrokes.length) {
-        setReplayStrokes((prev) => [...prev, localStrokes[currentIdx]]);
+    replayIntervalRef.current = setInterval(() => {
+      if (currentIdx < strokesSnapshot.length) {
+        const nextStroke = strokesSnapshot[currentIdx];
+        setReplayStrokes((prev) => [...prev, nextStroke]);
         currentIdx++;
       } else {
-        clearInterval(interval);
-        setTimeout(() => setIsReplaying(false), 800);
+        if (replayIntervalRef.current) {
+          clearInterval(replayIntervalRef.current);
+          replayIntervalRef.current = null;
+        }
+        replayTimeoutRef.current = setTimeout(() => {
+          setIsReplaying(false);
+          replayTimeoutRef.current = null;
+        }, 1400);
       }
-    }, 180);
+    }, 220);
   };
 
   // Tamaño dinámico del lienzo cuando el teclado está abierto
@@ -881,12 +948,18 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
 
   return (
     <KeyboardAvoidingView
-      style={styles.mainContainer}
+      style={[styles.mainContainer, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 20}
     >
       {/* ================= 1. MARCADOR COMPACTO UNIFICADO (K vs J + RONDA) ================= */}
-      <View style={[styles.compactScoreCard, GAMES_THEME.shadows.card]}>
+      <View
+        style={[
+          styles.compactScoreCard,
+          GAMES_THEME.shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
         {/* Jugador Karlita */}
         <View style={styles.scorePlayerCol}>
           <View style={[styles.miniAvatarCircle, { backgroundColor: '#fdf2f8', borderColor: '#f472b6' }]}>
@@ -897,8 +970,8 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
             )}
           </View>
           <View>
-            <Text style={styles.scorePlayerName}>{karlaName}</Text>
-            <Text style={styles.scorePlayerPoints}>{gameState.scoreKarla || 0} pts</Text>
+            <Text style={[styles.scorePlayerName, { color: colors.text }]}>{karlaName}</Text>
+            <Text style={[styles.scorePlayerPoints, { color: colors.textMuted }]}>{gameState.scoreKarla || 0} pts</Text>
           </View>
         </View>
 
@@ -918,8 +991,8 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
             )}
           </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <Text style={styles.scorePlayerName}>{javierName}</Text>
-            <Text style={styles.scorePlayerPoints}>{gameState.scoreJavier || 0} pts</Text>
+            <Text style={[styles.scorePlayerName, { color: colors.text }]}>{javierName}</Text>
+            <Text style={[styles.scorePlayerPoints, { color: colors.textMuted }]}>{gameState.scoreJavier || 0} pts</Text>
           </View>
         </View>
       </View>
@@ -942,14 +1015,14 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
             ) : null
           ) : isMeDrawer ? (
             <View style={styles.drawerWordGroup}>
-              <Text style={styles.drawerWordLabel}>DIBUJA:</Text>
+              <Text style={[styles.drawerWordLabel, { color: colors.textMuted }]}>DIBUJA:</Text>
               <Text style={[styles.drawerWordHighlight, { color: primaryColor }]} numberOfLines={1}>
                 {gameState.drawerWord || gameState.selectedWord || '...'}
               </Text>
             </View>
           ) : (
             <View style={styles.guesserWordGroup}>
-              <Text style={styles.guesserDashesText} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[styles.guesserDashesText, { color: colors.text }]} numberOfLines={1} adjustsFontSizeToFit>
                 {activeWordMask}
               </Text>
               {(gameState.wordLength || 0) > 0 && (
@@ -993,17 +1066,42 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       {/* ================= 4. LIENZO CUADRADO 1:1 CON CUADRÍCULA TENUE ================= */}
       <View style={styles.canvasAreaWrap}>
         <View style={[styles.canvasFrame, { width: canvasSize, height: canvasSize }]}>
-          <DrawGuessCanvas
-            strokes={isReplaying ? replayStrokes : localStrokes}
-            onStrokeBatch={handleStrokeBatch}
-            onStrokeEnd={handleStrokeEnd}
-            readOnly={!isMeDrawer || gameState.phase !== 'drawing'}
-            currentColor={currentColor}
-            currentWidth={currentWidth}
-            isEraserActive={isEraser}
-            isBucketActive={isBucket}
-            onBucketFill={handleBucketFill}
-          />
+          <View
+            ref={canvasCaptureRef}
+            collapsable={false}
+            style={{ width: '100%', height: '100%', backgroundColor: '#fcf8f2' }}
+          >
+            <DrawGuessCanvas
+              strokes={isReplaying ? replayStrokes : localStrokes}
+              onStrokeBatch={handleStrokeBatch}
+              onStrokeEnd={handleStrokeEnd}
+              readOnly={!isMeDrawer || gameState.phase !== 'drawing'}
+              currentColor={currentColor}
+              currentWidth={currentWidth}
+              isEraserActive={isEraser}
+              isBucketActive={isBucket}
+              onBucketFill={handleBucketFill}
+            />
+          </View>
+
+          {/* Barra flotante visible durante la repetición del dibujo */}
+          {isReplaying && (
+            <View style={styles.replayFloatingBar}>
+              <View style={styles.replayFloatingInfo}>
+                <Ionicons name="play-circle-outline" size={16} color="#10b981" />
+                <Text style={styles.replayFloatingText}>
+                  Repetición · Trazo {replayStrokes.length}/{localStrokes.length}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={stopReplay}
+                style={styles.replayCloseChip}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.replayCloseChipText}>Volver</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           {/* Overlay de espera para el adivinador cuando el dibujante elige palabra */}
           {gameState.phase === 'choosing_word' && isMeGuesser && (
@@ -1068,7 +1166,12 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       <View style={styles.bottomDockContainer}>
         {isMeDrawer && gameState.phase === 'drawing' ? (
           /* DOCK DEL DIBUJANTE: 2 FILAS */
-          <View style={styles.drawerDockCard}>
+          <View
+            style={[
+              styles.drawerDockCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
             {/* Fila 1: Botón Paleta Infinita + tira deslizable de 36+ colores */}
             <View style={styles.colorsPaletteRow}>
               <TouchableOpacity
@@ -1253,7 +1356,12 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
           </View>
         ) : isMeGuesser && gameState.phase === 'drawing' ? (
           /* DOCK DEL ADIVINADOR: ESTILO CHAT */
-          <View style={styles.guesserDockCard}>
+          <View
+            style={[
+              styles.guesserDockCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
             {/* Historial de últimos 3 intentos como burbujas */}
             <View style={styles.attemptsHistoryRow}>
               {(gameState.attempts || []).slice(0, 3).map((att, i) => (
@@ -1315,8 +1423,15 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
                 onChangeText={setGuessInput}
                 onSubmitEditing={handleSubmitGuess}
                 placeholder="Escribe lo que está dibujando…"
-                placeholderTextColor="#94a3b8"
-                style={styles.guessBigInput}
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  styles.guessBigInput,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
                 autoCapitalize="none"
                 autoCorrect={false}
                 returnKeyType="send"
@@ -1404,14 +1519,24 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       {/* ================= OVERLAY: ELECCIÓN DE PALABRA (DIBUJANTE, 15S) ================= */}
       {gameState.phase === 'choosing_word' && isMeDrawer && (
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
             <View style={styles.modalHeaderRow}>
-              <View style={[styles.modalHeaderIcon, { backgroundColor: '#ecfdf5' }]}>
+              <View
+                style={[
+                  styles.modalHeaderIcon,
+                  { backgroundColor: isDark ? 'rgba(16, 185, 129, 0.16)' : '#ecfdf5' },
+                ]}
+              >
                 <Ionicons name="color-palette" size={24} color={primaryColor} />
               </View>
               <View>
-                <Text style={styles.modalTitle}>¡Te toca dibujar!</Text>
-                <Text style={styles.modalSubtitle}>Elige una de las 3 opciones ({secondsLeft}s)</Text>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>¡Te toca dibujar!</Text>
+                <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>Elige una de las 3 opciones ({secondsLeft}s)</Text>
               </View>
             </View>
 
@@ -1420,17 +1545,17 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
                 {/* Fácil */}
                 <TouchableOpacity
                   onPress={() => void handleSelectWord(gameState.wordChoices!.easy)}
-                  style={[styles.choiceCard, { borderColor: '#86efac' }]}
+                  style={[styles.choiceCard, { backgroundColor: colors.surfaceAlt, borderColor: '#86efac' }]}
                   activeOpacity={0.8}
                 >
                   <View style={styles.choiceCardLeft}>
                     <Text style={styles.choiceEmoji}>{gameState.wordChoices.easy.categoryEmoji || '🌱'}</Text>
                     <View>
-                      <Text style={styles.choiceWordText}>{gameState.wordChoices.easy.word}</Text>
-                      <Text style={styles.choiceCategoryText}>{gameState.wordChoices.easy.category} · Fácil</Text>
+                      <Text style={[styles.choiceWordText, { color: colors.text }]}>{gameState.wordChoices.easy.word}</Text>
+                      <Text style={[styles.choiceCategoryText, { color: colors.textMuted }]}>{gameState.wordChoices.easy.category} · Fácil</Text>
                     </View>
                   </View>
-                  <View style={[styles.choicePointsBadge, { backgroundColor: '#f0fdf4' }]}>
+                  <View style={[styles.choicePointsBadge, { backgroundColor: isDark ? 'rgba(22, 163, 74, 0.2)' : '#f0fdf4' }]}>
                     <Text style={[styles.choicePointsText, { color: '#16a34a' }]}>+50 pts</Text>
                   </View>
                 </TouchableOpacity>
@@ -1438,36 +1563,36 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
                 {/* Media */}
                 <TouchableOpacity
                   onPress={() => void handleSelectWord(gameState.wordChoices!.medium)}
-                  style={[styles.choiceCard, { borderColor: '#93c5fd' }]}
+                  style={[styles.choiceCard, { backgroundColor: colors.surfaceAlt, borderColor: '#93c5fd' }]}
                   activeOpacity={0.8}
                 >
                   <View style={styles.choiceCardLeft}>
                     <Text style={styles.choiceEmoji}>{gameState.wordChoices.medium.categoryEmoji || '⚡'}</Text>
                     <View>
-                      <Text style={styles.choiceWordText}>{gameState.wordChoices.medium.word}</Text>
-                      <Text style={styles.choiceCategoryText}>{gameState.wordChoices.medium.category} · Media</Text>
+                      <Text style={[styles.choiceWordText, { color: colors.text }]}>{gameState.wordChoices.medium.word}</Text>
+                      <Text style={[styles.choiceCategoryText, { color: colors.textMuted }]}>{gameState.wordChoices.medium.category} · Media</Text>
                     </View>
                   </View>
-                  <View style={[styles.choicePointsBadge, { backgroundColor: '#eff6ff' }]}>
-                    <Text style={[styles.choicePointsText, { color: '#2563eb' }]}>+100 pts</Text>
+                  <View style={[styles.choicePointsBadge, { backgroundColor: isDark ? 'rgba(37, 99, 235, 0.2)' : '#eff6ff' }]}>
+                    <Text style={[styles.choicePointsText, { color: '#3b82f6' }]}>+100 pts</Text>
                   </View>
                 </TouchableOpacity>
 
                 {/* Difícil */}
                 <TouchableOpacity
                   onPress={() => void handleSelectWord(gameState.wordChoices!.hard)}
-                  style={[styles.choiceCard, { borderColor: '#fca5a5' }]}
+                  style={[styles.choiceCard, { backgroundColor: colors.surfaceAlt, borderColor: '#fca5a5' }]}
                   activeOpacity={0.8}
                 >
                   <View style={styles.choiceCardLeft}>
                     <Text style={styles.choiceEmoji}>{gameState.wordChoices.hard.categoryEmoji || '🔥'}</Text>
                     <View>
-                      <Text style={styles.choiceWordText}>{gameState.wordChoices.hard.word}</Text>
-                      <Text style={styles.choiceCategoryText}>{gameState.wordChoices.hard.category} · Difícil</Text>
+                      <Text style={[styles.choiceWordText, { color: colors.text }]}>{gameState.wordChoices.hard.word}</Text>
+                      <Text style={[styles.choiceCategoryText, { color: colors.textMuted }]}>{gameState.wordChoices.hard.category} · Difícil</Text>
                     </View>
                   </View>
-                  <View style={[styles.choicePointsBadge, { backgroundColor: '#fef2f2' }]}>
-                    <Text style={[styles.choicePointsText, { color: '#dc2626' }]}>+150 pts</Text>
+                  <View style={[styles.choicePointsBadge, { backgroundColor: isDark ? 'rgba(220, 38, 38, 0.2)' : '#fef2f2' }]}>
+                    <Text style={[styles.choicePointsText, { color: '#ef4444' }]}>+150 pts</Text>
                   </View>
                 </TouchableOpacity>
               </View>
@@ -1483,36 +1608,51 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       {/* ================= SPLASH DE INICIO DE RONDA (1.5S) ================= */}
       {showRoundSplash && (
         <Animated.View style={[styles.roundSplashOverlay, { opacity: splashAnim }]}>
-          <View style={styles.roundSplashBox}>
-            <Text style={styles.roundSplashTitle}>Ronda {gameState.currentRound}</Text>
+          <View
+            style={[
+              styles.roundSplashBox,
+              { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.roundSplashTitle, { color: colors.text }]}>Ronda {gameState.currentRound}</Text>
             <Text style={styles.roundSplashSubtitle}>Dibuja {drawerDisplayName}</Text>
           </View>
         </Animated.View>
       )}
 
       {/* ================= OVERLAY: FIN DE RONDA (REVELACIÓN + REPLAY) ================= */}
-      {gameState.phase === 'round_end' && (
+      {gameState.phase === 'round_end' && !isReplaying && (
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
             <View style={{ alignItems: 'center', marginBottom: 14 }}>
               <Text style={{ fontSize: 32 }}>🎉</Text>
-              <Text style={styles.modalTitle}>¡Ronda {gameState.currentRound} Finalizada!</Text>
-              <Text style={styles.modalSubtitle}>La palabra secreta era:</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>¡Ronda {gameState.currentRound} Finalizada!</Text>
+              <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>La palabra secreta era:</Text>
               <Text style={[styles.revealedSecretWord, { color: primaryColor }]}>
                 {gameState.selectedWord || gameState.drawerWord || 'Palabra'}
               </Text>
             </View>
 
             {/* Puntos de la ronda */}
-            <View style={styles.roundResultSummaryBox}>
+            <View
+              style={[
+                styles.roundResultSummaryBox,
+                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+              ]}
+            >
               <View style={styles.roundResultCol}>
-                <Text style={styles.roundResultLabel}>Puntos de ronda</Text>
+                <Text style={[styles.roundResultLabel, { color: colors.textMuted }]}>Puntos de ronda</Text>
                 <Text style={[styles.roundResultVal, { color: primaryColor }]}>
                   +{gameState.roundsHistory?.[gameState.roundsHistory.length - 1]?.pointsBase || 0}
                 </Text>
               </View>
               <View style={styles.roundResultCol}>
-                <Text style={styles.roundResultLabel}>Bonus de tiempo</Text>
+                <Text style={[styles.roundResultLabel, { color: colors.textMuted }]}>Bonus de tiempo</Text>
                 <Text style={[styles.roundResultVal, { color: '#f59e0b' }]}>
                   +{gameState.roundsHistory?.[gameState.roundsHistory.length - 1]?.pointsBonus || 0}
                 </Text>
@@ -1529,10 +1669,16 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
               />
 
               <GameButton
-                label={isSavingDrawing ? 'Guardando…' : 'Guardar en Recuerdos'}
-                icon="heart"
+                label={
+                  isSavingDrawing
+                    ? 'Guardando imagen…'
+                    : hasSavedCurrentDrawing
+                    ? '¡Guardado en Recuerdos!'
+                    : 'Guardar en Recuerdos'
+                }
+                icon={hasSavedCurrentDrawing ? 'checkmark-circle' : 'heart'}
                 variant="secondary"
-                disabled={isSavingDrawing}
+                disabled={isSavingDrawing || hasSavedCurrentDrawing || localStrokes.length === 0}
                 onPress={() => void handleSaveDrawingToMemories()}
               />
 
@@ -1551,15 +1697,20 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
       {/* ================= OVERLAY: FIN DE PARTIDA (GANADOR Y REVANCHA) ================= */}
       {gameState.phase === 'game_over' && (
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
             <View style={{ alignItems: 'center', marginBottom: 14 }}>
               <Text style={{ fontSize: 40 }}>🏆</Text>
-              <Text style={styles.modalTitle}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>
                 {gameState.winner === 'Empate'
                   ? '¡Empate de Amor!'
                   : `¡Ganó ${gameState.winner === 'Karla' ? karlaName : javierName}!`}
               </Text>
-              <Text style={styles.modalSubtitle}>
+              <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
                 {gameState.winner === 'Empate'
                   ? 'Ambos demostraron una sincronía perfecta adivinando.'
                   : `${gameState.winner === 'Karla' ? karlaName : javierName} sumó más puntos adivinando los dibujos.`}
@@ -1568,18 +1719,34 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
 
             {/* Resumen comparativo */}
             <View style={styles.finalScoreGrid}>
-              <View style={[styles.finalScoreCol, { borderColor: '#fbcfe8' }]}>
+              <View
+                style={[
+                  styles.finalScoreCol,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: isDark ? 'rgba(236,72,153,0.45)' : '#fbcfe8',
+                  },
+                ]}
+              >
                 <Text style={[styles.finalPlayerName, { color: '#ec4899' }]}>{karlaName}</Text>
-                <Text style={styles.finalScorePts}>{gameState.scoreKarla || 0} pts</Text>
-                <Text style={styles.finalCorrectText}>
+                <Text style={[styles.finalScorePts, { color: colors.text }]}>{gameState.scoreKarla || 0} pts</Text>
+                <Text style={[styles.finalCorrectText, { color: colors.textMuted }]}>
                   {gameState.correctGuessesKarla || 0} {gameState.correctGuessesKarla === 1 ? 'acierto' : 'aciertos'}
                 </Text>
               </View>
 
-              <View style={[styles.finalScoreCol, { borderColor: '#bae6fd' }]}>
+              <View
+                style={[
+                  styles.finalScoreCol,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: isDark ? 'rgba(14,165,233,0.45)' : '#bae6fd',
+                  },
+                ]}
+              >
                 <Text style={[styles.finalPlayerName, { color: '#0ea5e9' }]}>{javierName}</Text>
-                <Text style={styles.finalScorePts}>{gameState.scoreJavier || 0} pts</Text>
-                <Text style={styles.finalCorrectText}>
+                <Text style={[styles.finalScorePts, { color: colors.text }]}>{gameState.scoreJavier || 0} pts</Text>
+                <Text style={[styles.finalCorrectText, { color: colors.textMuted }]}>
                   {gameState.correctGuessesJavier || 0} {gameState.correctGuessesJavier === 1 ? 'acierto' : 'aciertos'}
                 </Text>
               </View>
@@ -2291,5 +2458,41 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#64748b',
     marginTop: 2,
+  },
+  replayFloatingBar: {
+    position: 'absolute',
+    bottom: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.4)',
+  },
+  replayFloatingInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  replayFloatingText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  replayCloseChip: {
+    backgroundColor: '#10b981',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  replayCloseChipText: {
+    color: '#ffffff',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
 });

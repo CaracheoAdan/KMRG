@@ -29,7 +29,6 @@ interface ImportantDateRow {
   id: string;
   title: string;
   kind?: string;
-  emoji?: string;
   date: string;
   recurring_yearly: boolean;
 }
@@ -127,20 +126,31 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 3. Fechas importantes (aniversarios, cumpleaños, etc.)
+    // 3. Fechas importantes (aniversarios, mesiversarios, cumpleaños, etc.)
     const { data: importantDates } = await supabase
       .from('important_dates')
       .select('id, title, kind, date, recurring_yearly');
 
+    const todayDay = todayStr.slice(8, 10); // DD
+
     for (const item of (importantDates ?? []) as ImportantDateRow[]) {
-      const matchesToday = item.recurring_yearly
-        ? String(item.date).slice(5) === todayMonthDay
-        : String(item.date) === todayStr;
+      const itemDateStr = String(item.date);
+      const matchesToday =
+        item.kind === 'monthiversary'
+          ? itemDateStr.slice(8, 10) === todayDay && itemDateStr <= todayStr
+          : item.recurring_yearly
+          ? itemDateStr.slice(5) === todayMonthDay
+          : itemDateStr === todayStr;
 
       if (matchesToday && allTokens.length > 0) {
         const icon =
-          item.emoji ||
-          (item.kind === 'birthday' ? '🎂' : item.kind === 'anniversary' ? '💍' : '🎉');
+          item.kind === 'birthday'
+            ? '🎂'
+            : item.kind === 'anniversary'
+            ? '💍'
+            : item.kind === 'monthiversary'
+            ? '💕'
+            : '🎉';
         notificationsToSend.push({
           dedupKey: `important_date:${item.id}:${todayStr}`,
           to: allTokens,
@@ -166,6 +176,28 @@ Deno.serve(async (req: Request) => {
           title: '📅 Cita en nuestro calendario hoy',
           body: `${ev.title}${timePart} ✨`,
           data: { type: 'couple_event', eventId: ev.id, date: todayStr },
+        });
+      }
+    }
+
+    // 5. "Un día como hoy" (aniversario anual de recuerdos/fotos en milestones)
+    const { data: milestones } = await supabase
+      .from('milestones')
+      .select('id, title, date');
+
+    const currentYear = Number(todayStr.slice(0, 4));
+    for (const m of (milestones ?? []) as Array<{ id: string; title: string; date: string }>) {
+      const mDate = String(m.date || '');
+      const mYear = Number(mDate.slice(0, 4));
+      if (mDate.slice(5) === todayMonthDay && mYear > 0 && mYear < currentYear && allTokens.length > 0) {
+        const yearsAgo = currentYear - mYear;
+        const yearsLabel = yearsAgo === 1 ? 'Hace 1 año' : `Hace ${yearsAgo} años`;
+        notificationsToSend.push({
+          dedupKey: `on_this_day:${m.id}:${todayStr}`,
+          to: allTokens,
+          title: `⏳ Un día como hoy (${yearsLabel})`,
+          body: `Recuerdo guardado: ${m.title} 💖`,
+          data: { type: 'on_this_day', milestoneId: m.id, date: mDate },
         });
       }
     }
@@ -205,16 +237,42 @@ Deno.serve(async (req: Request) => {
       });
 
       if (expoRes.ok) {
-        sentCount += expoPayloads.length;
-        await supabase.from('push_log').upsert(
-          [
-            {
-              dedup_key: item.dedupKey,
-              payload: { title: item.title, body: item.body, data: item.data },
-            },
-          ],
-          { onConflict: 'dedup_key', ignoreDuplicates: true },
-        );
+        let okTickets = 0;
+        const staleTokens: string[] = [];
+        try {
+          const expoJson = await expoRes.json();
+          const tickets = Array.isArray(expoJson?.data)
+            ? expoJson.data
+            : expoJson?.data
+            ? [expoJson.data]
+            : [];
+          tickets.forEach((ticket: any, idx: number) => {
+            if (ticket?.status === 'ok') {
+              okTickets += 1;
+            } else if (ticket?.details?.error === 'DeviceNotRegistered' && item.to[idx]) {
+              staleTokens.push(item.to[idx]);
+            }
+          });
+        } catch {
+          okTickets = expoPayloads.length;
+        }
+
+        if (staleTokens.length > 0) {
+          await supabase.from('push_tokens').delete().in('token', staleTokens);
+        }
+
+        if (okTickets > 0) {
+          sentCount += okTickets;
+          await supabase.from('push_log').upsert(
+            [
+              {
+                dedup_key: item.dedupKey,
+                payload: { title: item.title, body: item.body, data: item.data },
+              },
+            ],
+            { onConflict: 'dedup_key', ignoreDuplicates: true },
+          );
+        }
       }
     }
 

@@ -116,20 +116,4 @@ export const SupabaseMediaService = {
       dataPrefix: 'data:image/',
     });
   },
-
-  /**
-   * Sube una nota de voz a Supabase Storage en el bucket 'kmrg-media'.
-   * Si la subida falla o no hay conexión, retorna de forma segura la URI local o Base64.
-   */
-  async uploadAudio(
-    audioUriOrBase64: string,
-    folder: string = 'audio'
-  ): Promise<string> {
-    return uploadMediaBuffer(audioUriOrBase64, {
-      folder,
-      ext: 'm4a',
-      contentType: 'audio/m4a',
-      dataPrefix: 'data:audio/',
-    });
-  },
 };

@@ -85,17 +85,6 @@ export interface LoveReason {
   text: string;
 }
 
-export interface VoiceNoteData {
-  id: string;
-  sender: UserProfile;
-  title: string;
-  durationSeconds: number;
-  waveform: number[];
-  audioUri?: string;
-  transcript?: string;
-  createdAt: string;
-}
-
 export interface TimeCapsuleItem {
   id: string;
   sender: UserProfile;
@@ -184,7 +173,6 @@ export interface HomeState {
     updatedAt: string;
   };
   loveReasons: LoveReason[];
-  voiceNotes?: VoiceNoteData[];
   timeCapsules?: TimeCapsuleItem[];
   couplePet?: CouplePetState;
   partnerProfiles?: {
@@ -225,11 +213,21 @@ export interface BucketItem {
   addedBy: UserProfile;
 }
 
+export type MovieMatchVote = 'yes' | 'no';
+
+export interface MovieMatchSession {
+  sessionId: string;
+  votesKarla: Record<string, MovieMatchVote>;
+  votesJavier: Record<string, MovieMatchVote>;
+  updatedAt: string;
+}
+
 export interface MoviesAndPlansState {
   movies: MovieItem[];
   bucketList: BucketItem[];
   foodOptions: string[];
   deletedIds?: string[];
+  movieMatchSession?: MovieMatchSession;
 }
 
 // =========================================================================

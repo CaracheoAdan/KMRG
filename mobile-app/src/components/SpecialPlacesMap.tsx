@@ -189,22 +189,33 @@ export const SpecialPlacesMap: React.FC<Props> = ({ currentProfile, primaryColor
   useEffect(() => {
     void loadPlaces();
 
+    const handleIncomingPlaces = (incoming: any, sender?: string) => {
+      if (incoming?.places && sender !== currentProfile) {
+        setPlaces((prev) => {
+          const merged = mergeSpecialPlaces({ places: prev }, incoming);
+          void applyIncomingRealtimePlacesState(prev, incoming);
+          return merged.places;
+        });
+      }
+    };
+
     const channel = supabase
       .channel('kmrg-places-sync')
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'interactions' },
         (payload: any) => {
-          if (
-            payload.new?.type === 'sync_places_state' &&
-            payload.new?.payload?.places &&
-            payload.new?.sender !== currentProfile
-          ) {
-            setPlaces((prev) => {
-              const merged = mergeSpecialPlaces({ places: prev }, payload.new.payload);
-              void applyIncomingRealtimePlacesState(prev, payload.new.payload);
-              return merged.places;
-            });
+          if (payload.new?.type === 'sync_places_state') {
+            handleIncomingPlaces(payload.new?.payload, payload.new?.sender);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'couple_states' },
+        (payload: any) => {
+          if (payload.new?.state_key === 'sync_places_state') {
+            handleIncomingPlaces(payload.new?.payload, payload.new?.sender);
           }
         }
       )

@@ -131,7 +131,11 @@ const TABLE_FETCH_COOLDOWN_MS = 30_000;
  * Si falla la red o está dentro del cooldown de 30s, devuelve la caché local.
  */
 export async function fetchAll<T extends Row>(table: string, opts: FetchOptions = {}): Promise<T[]> {
-  void flushPendingOps();
+  try {
+    await flushPendingOps();
+  } catch {
+    // Continuar con lectura/caché si falla el reintento offline
+  }
 
   const queryKey = `${table}:${JSON.stringify(opts)}`;
   if (!opts.force) {
@@ -153,14 +157,14 @@ export async function fetchAll<T extends Row>(table: string, opts: FetchOptions 
       let q = supabase.from(table).select('*');
       if (opts.eq) for (const [k, v] of Object.entries(opts.eq)) q = q.eq(k, v);
       if (opts.orderBy) q = q.order(opts.orderBy, { ascending: opts.ascending ?? true });
-      q = q.limit(opts.limit || 100);
+      q = q.limit(opts.limit || 500);
       const { data, error } = await q;
       if (!error && Array.isArray(data)) {
         lastTableFetchMs.set(queryKey, Date.now());
-        if (!opts.eq) {
+        if (!opts.eq && !opts.limit) {
           await writeCache(table, data);
         } else {
-          // Fusionar resultados filtrados con la caché existente
+          // Fusionar resultados filtrados o acotados con la caché existente
           const map = new Map<string, T>();
           cached.forEach((r) => r.id && map.set(String(r.id), r));
           (data as T[]).forEach((r) => r.id && map.set(String(r.id), r));

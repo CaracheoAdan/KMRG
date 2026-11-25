@@ -24,6 +24,9 @@ import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { AppHeader } from '../components/AppHeader';
 import { PochitoBear } from '../components/PochitoBear';
+import { MovieMatchModal } from '../components/MovieMatchModal';
+import { MovieRouletteModal } from '../components/movies/MovieRouletteModal';
+import { MovieRatingModal } from '../components/movies/MovieRatingModal';
 import { MovieItem, BucketItem, MoviesAndPlansState, PetAccessoryType } from '../types';
 import {
   getMoviesState,
@@ -35,6 +38,16 @@ import {
   DEFAULT_HOME_STATE,
 } from '../services/CoupleSyncService';
 import { toLocalDateString, formatDisplayDate } from '../services/StorageService';
+import {
+  BUCKET_IDEAS,
+  CatalogMovieResult,
+  getDreamVisual,
+  getMovieCreatedTs,
+  getMovieNumericAvg,
+  getMovieWatchedDateKey,
+  optimizePosterUrl,
+  searchMovieCatalog,
+} from '../services/movieCatalogService';
 import { supabase } from '../config/supabase';
 
 const SERIF_FONT = Platform.select({
@@ -45,76 +58,6 @@ const SERIF_FONT = Platform.select({
 
 type SubTab = 'pending' | 'watched' | 'bucket' | 'roulette';
 type MovieSortMode = 'recent' | 'oldest' | 'rating' | 'alpha';
-
-const BUCKET_IDEAS = [
-  'Viaje a la playa juntos',
-  'Picnic al atardecer',
-  'Acampar bajo las estrellas',
-  'Cocinar una cena especial',
-  'Ir a un concierto juntos',
-  'Maratón de pelis con palomitas',
-];
-
-function getMovieCreatedTs(movie: MovieItem, originalIndex: number, total: number): number {
-  if (movie.id && movie.id.startsWith('mov-')) {
-    const parsed = Number(movie.id.slice(4));
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return total - originalIndex;
-}
-
-function getMovieWatchedDateKey(movie: MovieItem): string {
-  return movie.watchedDate ? toLocalDateString(movie.watchedDate) : '';
-}
-
-function getMovieNumericAvg(movie: MovieItem): number {
-  if (movie.ratingJavier && movie.ratingKarla) {
-    return (movie.ratingJavier + movie.ratingKarla) / 2;
-  }
-  return movie.ratingJavier || movie.ratingKarla || 0;
-}
-
-function getDreamVisual(title: string): { icon: string; accent: string; label: string } {
-  const t = title.toLowerCase();
-  if (/(viaj|playa|mar|par[ií]s|jap[oó]n|europa|avi[oó]n|vuelo|conocer|ciudad|pueblo|caba[ñn]a|bosque|monta[ñn]a|hotel|ruta|carretera)/.test(t)) {
-    return { icon: 'airplane', accent: '#0ea5e9', label: 'Viaje' };
-  }
-  if (/(cen|comer|cocinar|picnic|caf[eé]|vino|restaurante|postre|tacos|sushi|brunch|desayuno)/.test(t)) {
-    return { icon: 'restaurant', accent: '#f97316', label: 'Antojo' };
-  }
-  if (/(casa|depto|departamento|hogar|vivir|mascota|perr|gat|boda|casar|anillo|familia|cuarto)/.test(t)) {
-    return { icon: 'home', accent: '#ec4899', label: 'Hogar' };
-  }
-  if (/(concierto|festival|cine|acampar|estrella|nieve|tatuaje|foto|bailar|museo|parque|show|marat[oó]n)/.test(t)) {
-    return { icon: 'sparkles', accent: '#8b5cf6', label: 'Aventura' };
-  }
-  return { icon: 'heart', accent: '#f43f5e', label: 'Sueño' };
-}
-
-// Optimiza en tiempo real las URLs de pósters (IMDb, TMDB, TVMaze) para que pesen ~12KB en vez de ~3MB
-// sin borrar ni alterar ninguna película guardada
-function optimizePosterUrl(url?: string): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (!trimmed) return undefined;
-
-  // IMDb / Amazon Media CDN: redimensionar a 180px de ancho con calidad óptima
-  if (trimmed.includes('media-amazon.com/images/') || trimmed.includes('media-imdb.com/images/')) {
-    return trimmed.replace(/\._V1_.*?\.(jpg|jpeg|png)$/i, '._V1_QL75_UX180_.jpg');
-  }
-
-  // TMDB CDN: usar w185 para miniaturas de lista
-  if (trimmed.includes('image.tmdb.org/t/p/')) {
-    return trimmed.replace(/\/t\/p\/(w500|w780|original)\//, '/t/p/w185/');
-  }
-
-  // TVMaze CDN: usar medium_portrait en lugar de original_untouched
-  if (trimmed.includes('static.tvmaze.com/uploads/images/original_untouched/')) {
-    return trimmed.replace('/original_untouched/', '/medium_portrait/');
-  }
-
-  return trimmed;
-}
 
 interface MovieCardItemProps {
   movie: MovieItem;
@@ -432,26 +375,19 @@ export const MoviesScreen: React.FC = () => {
 
   // Entrada Rápida de Película con autocompletado en vivo mientras escribes
   const [quickTitle, setQuickTitle] = useState('');
-  const [catalogResults, setCatalogResults] = useState<
-    Array<{
-      title: string;
-      year: string;
-      director: string;
-      genre: string;
-      posterUrl: string;
-      synopsis: string;
-    }>
-  >([]);
+  const [catalogResults, setCatalogResults] = useState<CatalogMovieResult[]>([]);
   const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
 
   // Modal calificar / ver detalle de película
   const [selectedMovie, setSelectedMovie] = useState<MovieItem | null>(null);
+  const [isMatchModalOpen, setIsMatchModalOpen] = useState(false);
   const [tempRatingJavier, setTempRatingJavier] = useState<number>(5);
   const [tempRatingKarla, setTempRatingKarla] = useState<number>(5);
   const [tempNotes, setTempNotes] = useState('');
 
   // Nuevo sueño en Bucket List
   const [newBucketTitle, setNewBucketTitle] = useState('');
+  const [showBucketIdeas, setShowBucketIdeas] = useState(false);
 
   // Ruleta de comida / cita
   const [newFoodOption, setNewFoodOption] = useState('');
@@ -486,18 +422,29 @@ export const MoviesScreen: React.FC = () => {
       }
     });
 
+    const handleIncomingMovies = (incoming: any, sender?: string) => {
+      if (incoming && sender !== currentProfile) {
+        setState((prev) => mergeMoviesStates(prev, incoming as MoviesAndPlansState));
+      }
+    };
+
     const channel = supabase
       .channel('kmrg-movies-sync')
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'interactions' },
         (payload: any) => {
-          if (
-            payload.new?.type === 'sync_movies_state' &&
-            payload.new?.payload &&
-            payload.new?.sender !== currentProfile
-          ) {
-            setState((prev) => mergeMoviesStates(prev, payload.new.payload as MoviesAndPlansState));
+          if (payload.new?.type === 'sync_movies_state') {
+            handleIncomingMovies(payload.new?.payload, payload.new?.sender);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'couple_states' },
+        (payload: any) => {
+          if (payload.new?.state_key === 'sync_movies_state') {
+            handleIncomingMovies(payload.new?.payload, payload.new?.sender);
           }
         }
       )
@@ -513,107 +460,6 @@ export const MoviesScreen: React.FC = () => {
     setState(nextState);
     await saveMoviesState(currentProfile, nextState);
   };
-
-interface CatalogMovieResult {
-  title: string;
-  year: string;
-  director: string;
-  genre: string;
-  posterUrl: string;
-  synopsis: string;
-}
-
-// Búsqueda inteligente multi-fuente: TMDB -> IMDb Oficial -> TVMaze
-async function searchMovieCatalog(
-  query: string,
-  preferredGenre?: string | null
-): Promise<CatalogMovieResult[]> {
-  const q = query.trim();
-  if (q.length < 2) return [];
-
-  // 1. Si hay clave de TMDB configurada en el entorno, intentarla primero
-  const tmdbKey = process.env.EXPO_PUBLIC_TMDB_API_KEY;
-  if (tmdbKey) {
-    try {
-      const tmdbRes = await fetch(
-        `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(q)}&language=es-MX`
-      );
-      const tmdbData = await tmdbRes.json();
-      if (Array.isArray(tmdbData?.results) && tmdbData.results.length > 0) {
-        return tmdbData.results.slice(0, 8).map((r: any) => ({
-          title: r.title || r.name || q,
-          year: r.release_date || r.first_air_date ? String(r.release_date || r.first_air_date).slice(0, 4) : '',
-          director: '',
-          genre: preferredGenre || (r.media_type === 'tv' ? 'Serie' : 'Película'),
-          posterUrl: r.poster_path ? `https://image.tmdb.org/t/p/w185${r.poster_path}` : '',
-          synopsis: r.overview || '',
-        }));
-      }
-    } catch {
-      // Continuar con IMDb si falla
-    }
-  }
-
-  // 2. Búsqueda oficial global con IMDb Suggestion API (gratuita, sin API key, pósters oficiales en HD)
-  try {
-    const clean = q
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^_|_$/g, '');
-
-    if (clean) {
-      const firstChar = clean[0];
-      const imdbRes = await fetch(`https://v3.sg.media-imdb.com/suggestion/${firstChar}/${clean}.json`);
-      const imdbData = await imdbRes.json();
-
-      if (Array.isArray(imdbData?.d)) {
-        const titles = imdbData.d.filter((item: any) => item.id && String(item.id).startsWith('tt'));
-        if (titles.length > 0) {
-          return titles.slice(0, 8).map((item: any) => ({
-            title: item.l || q,
-            year: item.y ? String(item.y) : '',
-            director: item.s || '',
-            genre:
-              preferredGenre ||
-              (item.q === 'TV series' || item.q === 'tvMiniSeries' ? 'Serie' : 'Película'),
-            posterUrl: optimizePosterUrl(item.i?.imageUrl) || '',
-            synopsis: item.s ? `Reparto: ${item.s}` : '',
-          }));
-        }
-      }
-    }
-  } catch {
-    // Continuar con TVMaze si falla
-  }
-
-  // 3. Fallback adicional con TVMaze (ideal para series y programas de TV)
-  try {
-    const tvRes = await fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);
-    const tvData = await tvRes.json();
-    if (Array.isArray(tvData) && tvData.length > 0) {
-      return tvData.slice(0, 6).map((item: any) => {
-        const show = item.show || {};
-        const year = show.premiered ? String(show.premiered).slice(0, 4) : '';
-        const cleanSummary = show.summary ? String(show.summary).replace(/<[^>]*>/g, '').trim() : '';
-        return {
-          title: show.name || q,
-          year,
-          director: '',
-          genre: preferredGenre || (show.genres && show.genres[0]) || 'Serie',
-          posterUrl: show.image?.medium || show.image?.original || '',
-          synopsis: cleanSummary,
-        };
-      });
-    }
-  } catch {
-    // Sin resultados
-  }
-
-  return [];
-}
 
   // --- Autocompletado en vivo mientras escribes el nombre de la película ---
   useEffect(() => {
@@ -1157,18 +1003,24 @@ async function searchMovieCatalog(
             <LinearGradient
               colors={
                 isDark
-                  ? ['rgba(255,255,255,0.06)', colors.surface]
-                  : [colors.primaryLight, colors.surface]
+                  ? ['#231a32', '#141020']
+                  : [colors.primary, colors.primaryDark]
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={[styles.cinemaHeroBanner, { borderColor: colors.border }]}
+              style={[
+                styles.cinemaHeroBanner,
+                {
+                  borderColor: isDark ? `${colors.primary}45` : colors.primary,
+                  borderRadius: 22,
+                },
+              ]}
             >
               <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={[styles.cinemaHeroEyebrow, { color: colors.primary }]}>
+                <Text style={[styles.cinemaHeroEyebrow, { color: 'rgba(255,255,255,0.82)' }]}>
                   {subTab === 'pending' ? 'PRÓXIMAS FUNCIONES' : 'ARCHIVO DE CINE'}
                 </Text>
-                <Text style={[styles.cinemaHeroTitle, { color: colors.text }]} numberOfLines={1}>
+                <Text style={[styles.cinemaHeroTitle, { color: '#ffffff' }]} numberOfLines={1}>
                   {subTab === 'pending'
                     ? pendingMovies.length === 1
                       ? '1 peli en cartelera'
@@ -1178,15 +1030,15 @@ async function searchMovieCatalog(
                       : `${watchedMovies.length} vistas en pareja`}
                 </Text>
                 <View style={styles.cinemaStatsRow}>
-                  <View style={[styles.cinemaStatPill, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Ionicons name="star" size={11} color="#f59e0b" />
-                    <Text style={[styles.cinemaStatText, { color: colors.textSecondary }]}>
+                  <View style={[styles.cinemaStatPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.3)' }]}>
+                    <Ionicons name="star" size={11} color="#fde047" />
+                    <Text style={[styles.cinemaStatText, { color: '#ffffff' }]}>
                       Prom. {coupleAvgScore}
                     </Text>
                   </View>
-                  <View style={[styles.cinemaStatPill, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Ionicons name="film-outline" size={11} color={colors.primary} />
-                    <Text style={[styles.cinemaStatText, { color: colors.textSecondary }]}>
+                  <View style={[styles.cinemaStatPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.3)' }]}>
+                    <Ionicons name="film-outline" size={11} color="#ffffff" />
+                    <Text style={[styles.cinemaStatText, { color: '#ffffff' }]}>
                       {state.movies.length} totales
                     </Text>
                   </View>
@@ -1194,29 +1046,49 @@ async function searchMovieCatalog(
               </View>
 
               {subTab === 'pending' ? (
-                <PressableScale
-                  onPress={handleSpinMovieRoulette}
-                  style={[styles.heroRouletteBtn, { backgroundColor: colors.primary }]}
-                  scaleTo={0.94}
-                  accessibilityLabel="Elegir película al azar"
-                >
-                  <Ionicons name="shuffle" size={17} color={colors.primaryOn} />
-                  <Text style={[styles.heroRouletteBtnText, { color: colors.primaryOn }]}>
-                    Al Azar
-                  </Text>
-                </PressableScale>
+                <View style={{ gap: 6 }}>
+                  <PressableScale
+                    onPress={handleSpinMovieRoulette}
+                    style={[styles.heroRouletteBtn, { backgroundColor: '#ffffff' }]}
+                    scaleTo={0.94}
+                    accessibilityLabel="Elegir película al azar"
+                  >
+                    <Ionicons name="shuffle" size={16} color={colors.primary} />
+                    <Text style={[styles.heroRouletteBtnText, { color: colors.primary }]}>
+                      Al Azar
+                    </Text>
+                  </PressableScale>
+                  <PressableScale
+                    onPress={() => setIsMatchModalOpen(true)}
+                    style={[
+                      styles.heroRouletteBtn,
+                      {
+                        backgroundColor: 'rgba(255,255,255,0.2)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(255,255,255,0.36)',
+                      },
+                    ]}
+                    scaleTo={0.94}
+                    accessibilityLabel="Abrir Match de Películas"
+                  >
+                    <Ionicons name="heart" size={15} color="#ffffff" />
+                    <Text style={[styles.heroRouletteBtnText, { color: '#ffffff' }]}>
+                      Match
+                    </Text>
+                  </PressableScale>
+                </View>
               ) : (
                 <View
                   style={[
                     styles.heroScoreCard,
                     {
-                      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#fef3c7',
-                      borderColor: isDark ? 'rgba(245, 158, 11, 0.4)' : '#fcd34d',
+                      backgroundColor: 'rgba(255,255,255,0.2)',
+                      borderColor: 'rgba(255,255,255,0.36)',
                     },
                   ]}
                 >
-                  <Ionicons name="star" size={16} color="#f59e0b" />
-                  <Text style={[styles.heroScoreValue, { color: isDark ? '#fbbf24' : '#b45309' }]}>
+                  <Ionicons name="star" size={16} color="#fde047" />
+                  <Text style={[styles.heroScoreValue, { color: '#ffffff' }]}>
                     {coupleAvgScore}
                   </Text>
                 </View>
@@ -1263,54 +1135,45 @@ async function searchMovieCatalog(
                 </PressableScale>
               </View>
 
-              {/* Selector rápido de orden (Recientes, 1.ª → Última, Mejor nota, A–Z) */}
-              {catalogResults.length === 0 && (
-                <View style={styles.sortBarRow}>
-                  <View style={styles.sortBarLabelWrap}>
-                    <Ionicons name="swap-vertical-outline" size={12} color={colors.textMuted} />
-                    <Text style={[styles.sortBarLabel, { color: colors.textMuted }]}>Orden:</Text>
+              {/* Botón compacto cíclico de orden en lugar de una fila completa */}
+              {catalogResults.length === 0 && (() => {
+                const sortCycle: Array<{ id: MovieSortMode; label: string }> = [
+                  { id: 'recent', label: 'Recientes' },
+                  { id: 'oldest', label: '1.ª → Última' },
+                  ...(subTab === 'watched' ? [{ id: 'rating' as MovieSortMode, label: 'Mejor nota' }] : []),
+                  { id: 'alpha', label: 'A – Z' },
+                ];
+                const currentIdx = Math.max(0, sortCycle.findIndex((s) => s.id === effectiveMovieSort));
+                const currentSort = sortCycle[currentIdx];
+                const nextSort = sortCycle[(currentIdx + 1) % sortCycle.length];
+                return (
+                  <View style={[styles.sortBarRow, { justifyContent: 'space-between' }]}>
+                    <Text style={[styles.sortBarLabel, { color: colors.textMuted }]}>
+                      {activeMovieList.length} {activeMovieList.length === 1 ? 'título' : 'títulos'}
+                    </Text>
+                    <PressableScale
+                      onPress={() => setMovieSort(nextSort.id)}
+                      style={[
+                        styles.sortChip,
+                        {
+                          backgroundColor: `${colors.primary}14`,
+                          borderColor: `${colors.primary}35`,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 5,
+                        },
+                      ]}
+                      scaleTo={0.95}
+                      accessibilityLabel={`Cambiar orden (actual: ${currentSort.label})`}
+                    >
+                      <Ionicons name="swap-vertical-outline" size={12} color={colors.primary} />
+                      <Text style={[styles.sortChipText, { color: colors.primary, fontWeight: '800' }]}>
+                        {currentSort.label}
+                      </Text>
+                    </PressableScale>
                   </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.sortChipsScroll}
-                  >
-                    {(
-                      [
-                        { id: 'recent', label: 'Recientes' },
-                        { id: 'oldest', label: '1.ª → Última' },
-                        ...(subTab === 'watched' ? [{ id: 'rating', label: 'Mejor nota' }] : []),
-                        { id: 'alpha', label: 'A – Z' },
-                      ] as Array<{ id: MovieSortMode; label: string }>
-                    ).map((opt) => {
-                      const active = effectiveMovieSort === opt.id;
-                      return (
-                        <PressableScale
-                          key={opt.id}
-                          onPress={() => setMovieSort(opt.id)}
-                          style={[
-                            styles.sortChip,
-                            active
-                              ? { backgroundColor: colors.primary, borderColor: colors.primary }
-                              : { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-                          ]}
-                          scaleTo={0.95}
-                        >
-                          <Text
-                            style={[
-                              styles.sortChipText,
-                              { color: active ? colors.primaryOn : colors.textSecondary },
-                              active && { fontWeight: '800' },
-                            ]}
-                          >
-                            {opt.label}
-                          </Text>
-                        </PressableScale>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              )}
+                );
+              })()}
 
               {/* Tira Flotante de Resultados en Vivo Mientras Escribes */}
               {catalogResults.length > 0 && (
@@ -1448,22 +1311,28 @@ async function searchMovieCatalog(
             <LinearGradient
               colors={
                 isDark
-                  ? ['rgba(255,255,255,0.07)', colors.surface]
-                  : [colors.primaryLight, colors.surface]
+                  ? ['#231a32', '#141020']
+                  : [colors.primary, colors.primaryDark]
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={[styles.bucketHeroCard, { borderColor: colors.border }]}
+              style={[
+                styles.bucketHeroCard,
+                {
+                  borderColor: isDark ? `${colors.primary}45` : colors.primary,
+                  borderRadius: 22,
+                },
+              ]}
             >
               <View style={styles.bucketHeroTop}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.cinemaHeroEyebrow, { color: colors.primary }]}>
+                  <Text style={[styles.cinemaHeroEyebrow, { color: 'rgba(255,255,255,0.82)' }]}>
                     METAS & AVENTURAS EN PAREJA
                   </Text>
-                  <Text style={[styles.bucketHeroTitleSerif, { color: colors.text }]} numberOfLines={1}>
+                  <Text style={[styles.bucketHeroTitleSerif, { color: '#ffffff' }]} numberOfLines={1}>
                     Nuestros Sueños
                   </Text>
-                  <Text style={[styles.bucketHeroSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                  <Text style={[styles.bucketHeroSub, { color: 'rgba(255,255,255,0.86)' }]} numberOfLines={1}>
                     {state.bucketList.length === 0
                       ? 'Empiecen a escribir lo que quieren vivir'
                       : state.bucketList.length === completedBucketCount
@@ -1478,17 +1347,17 @@ async function searchMovieCatalog(
                   style={[
                     styles.bucketPercentBadge,
                     {
-                      backgroundColor: colors.primary,
-                      shadowColor: colors.primary,
+                      backgroundColor: '#ffffff',
+                      shadowColor: '#000',
                     },
                   ]}
                 >
                   <Ionicons
                     name={bucketProgressPercent === 100 && state.bucketList.length > 0 ? 'trophy' : 'sparkles'}
                     size={13}
-                    color={colors.primaryOn}
+                    color={colors.primary}
                   />
-                  <Text style={[styles.bucketPercentText, { color: colors.primaryOn }]}>
+                  <Text style={[styles.bucketPercentText, { color: colors.primary }]}>
                     {bucketProgressPercent}%
                   </Text>
                 </View>
@@ -1497,7 +1366,7 @@ async function searchMovieCatalog(
               <View
                 style={[
                   styles.bucketProgressTrack,
-                  { backgroundColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.07)' },
+                  { backgroundColor: 'rgba(255,255,255,0.22)' },
                 ]}
               >
                 <View
@@ -1505,7 +1374,7 @@ async function searchMovieCatalog(
                     styles.bucketProgressFill,
                     {
                       width: `${bucketProgressPercent}%`,
-                      backgroundColor: colors.primary,
+                      backgroundColor: '#ffffff',
                     },
                   ]}
                 />
@@ -1515,8 +1384,8 @@ async function searchMovieCatalog(
                 style={[
                   styles.bucketSegmentedWrap,
                   {
-                    backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.72)',
-                    borderColor: colors.border,
+                    backgroundColor: 'rgba(255,255,255,0.16)',
+                    borderColor: 'rgba(255,255,255,0.28)',
                   },
                 ]}
               >
@@ -1533,7 +1402,7 @@ async function searchMovieCatalog(
                       style={[
                         styles.bucketFilterPill,
                         active
-                          ? { backgroundColor: colors.primary, borderColor: colors.primary }
+                          ? { backgroundColor: '#ffffff', borderColor: '#ffffff' }
                           : { backgroundColor: 'transparent', borderColor: 'transparent' },
                       ]}
                       scaleTo={0.96}
@@ -1542,8 +1411,8 @@ async function searchMovieCatalog(
                         style={[
                           styles.bucketFilterText,
                           active
-                            ? { color: colors.primaryOn, fontWeight: '800' }
-                            : { color: colors.textSecondary },
+                            ? { color: colors.primary, fontWeight: '800' }
+                            : { color: 'rgba(255,255,255,0.9)' },
                         ]}
                         numberOfLines={1}
                       >
@@ -1555,7 +1424,7 @@ async function searchMovieCatalog(
               </View>
             </LinearGradient>
 
-            {/* Input para Nuevo Sueño + Ideas rápidas */}
+            {/* Input para Nuevo Sueño + Ideas desplegables */}
             <View style={[styles.quickAddCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={[styles.quickAddInputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
                 <Ionicons name="sparkles-outline" size={16} color={colors.primary} style={{ marginLeft: 4 }} />
@@ -1568,6 +1437,28 @@ async function searchMovieCatalog(
                   returnKeyType="done"
                   onSubmitEditing={() => void handleAddBucketItem()}
                 />
+                {availableBucketIdeas.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => setShowBucketIdeas((v) => !v)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 3,
+                      paddingHorizontal: 8,
+                      height: 30,
+                      borderRadius: 999,
+                      backgroundColor: showBucketIdeas ? `${colors.primary}20` : colors.surface,
+                      borderWidth: 1,
+                      borderColor: showBucketIdeas ? colors.primary : colors.border,
+                      marginRight: 4,
+                    }}
+                    activeOpacity={0.75}
+                    accessibilityLabel="Ver ideas de sueños"
+                  >
+                    <Ionicons name="sparkles" size={11} color={colors.primary} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Ideas</Text>
+                  </TouchableOpacity>
+                )}
                 <PressableScale
                   onPress={() => void handleAddBucketItem()}
                   style={[styles.quickAddSubmitBtn, { backgroundColor: colors.primary }]}
@@ -1577,9 +1468,8 @@ async function searchMovieCatalog(
                 </PressableScale>
               </View>
 
-              {availableBucketIdeas.length > 0 && (
+              {showBucketIdeas && availableBucketIdeas.length > 0 && (
                 <View style={styles.bucketIdeasRow}>
-                  <Text style={[styles.sortBarLabel, { color: colors.textMuted }]}>Ideas:</Text>
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -1778,16 +1668,18 @@ async function searchMovieCatalog(
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <View style={[styles.foodWheelCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={[styles.foodWheelCard, { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 24, overflow: 'hidden' }]}>
               <LinearGradient
                 colors={
                   isDark
-                    ? ['rgba(255,255,255,0.06)', colors.surface]
-                    : [colors.primaryLight, colors.surface]
+                    ? ['#231a32', '#141020']
+                    : [colors.primary, colors.primaryDark]
                 }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={styles.foodStageHeader}
               >
-                <View style={[styles.pochitoStageHalo, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={[styles.pochitoStageHalo, { backgroundColor: 'rgba(255,255,255,0.94)', borderColor: 'rgba(255,255,255,0.65)' }]}>
                   <PochitoBear
                     mood="feliz"
                     size="md"
@@ -1796,10 +1688,10 @@ async function searchMovieCatalog(
                     isTickled={Boolean(selectedFoodResult) && !isSpinning}
                   />
                 </View>
-                <Text style={[styles.foodWheelTitle, { color: colors.text }]}>
+                <Text style={[styles.foodWheelTitle, { color: '#ffffff' }]}>
                   ¿Qué Comemos Hoy?
                 </Text>
-                <Text style={[styles.foodWheelSub, { color: colors.textSecondary }]}>
+                <Text style={[styles.foodWheelSub, { color: 'rgba(255,255,255,0.88)' }]}>
                   {selectedFoodResult && !isSpinning
                     ? `¡${petMeta.name} eligió su platillo ganador! 😋`
                     : `${petMeta.name} gira la ruleta gastronómica por ustedes`}
@@ -1936,377 +1828,55 @@ async function searchMovieCatalog(
         )}
       </KeyboardAvoidingView>
 
-      {/* ================= MODAL: RULETA SPOTLIGHT DE PELÍCULA ================= */}
-      <Modal
-        visible={Boolean(rouletteMovie)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRouletteMovie(null)}
-      >
-        <View style={styles.modalOverlay}>
-          {rouletteMovie && (
-            <View style={[styles.rouletteModalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.rouletteModalTopBar}>
-                <View style={[styles.rouletteEyebrowPill, { backgroundColor: colors.primaryLight }]}>
-                  <Ionicons name="shuffle" size={13} color={colors.primary} />
-                  <Text style={[styles.rouletteEyebrowText, { color: colors.primary }]}>
-                    FUNCIÓN ELEGIDA AL AZAR
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => setRouletteMovie(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Ionicons name="close" size={22} color={colors.textMuted} />
-                </TouchableOpacity>
-              </View>
+      {/* ================= MODALES MODULARES DE CINE ================= */}
+      <MovieRouletteModal
+        rouletteMovie={rouletteMovie}
+        onClose={() => setRouletteMovie(null)}
+        onWatchAndRate={(chosen) => {
+          setRouletteMovie(null);
+          openRateModal(chosen);
+        }}
+        onSpinAgain={handleSpinMovieRoulette}
+        canSpinAgain={pendingMovies.length > 1}
+        getDisplayName={getDisplayName}
+        colors={colors}
+        styles={styles}
+      />
 
-              <View style={{ alignItems: 'center', marginTop: 8 }}>
-                {rouletteMovie.posterUrl ? (
-                  <Image
-                    source={{ uri: optimizePosterUrl(rouletteMovie.posterUrl) }}
-                    style={styles.roulettePosterLarge}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <LinearGradient
-                    colors={[colors.primaryLight, colors.surfaceAlt]}
-                    style={styles.roulettePosterLarge}
-                  >
-                    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-                      <Ionicons name="film" size={42} color={colors.primary} />
-                    </View>
-                  </LinearGradient>
-                )}
-
-                <Text style={[styles.rouletteMovieTitle, { color: colors.text }]} numberOfLines={2}>
-                  {rouletteMovie.title}
-                </Text>
-
-                <View style={styles.rouletteMetaRow}>
-                  <View style={[styles.genreBadge, { backgroundColor: colors.primaryLight }]}>
-                    <Text style={[styles.genreBadgeText, { color: colors.primary }]}>
-                      {rouletteMovie.genre}
-                    </Text>
-                  </View>
-                  {rouletteMovie.year ? (
-                    <Text style={[styles.rouletteMetaText, { color: colors.textSecondary }]}>
-                      {rouletteMovie.year}
-                    </Text>
-                  ) : null}
-                  <Text style={[styles.rouletteMetaText, { color: colors.textMuted }]}>
-                    • De {getDisplayName(rouletteMovie.addedBy)}
-                  </Text>
-                </View>
-
-                {rouletteMovie.synopsis ? (
-                  <View style={[styles.synopsisBox, { backgroundColor: colors.surfaceAlt, borderColor: colors.border, marginTop: 12, width: '100%' }]}>
-                    <Text style={[styles.synopsisText, { color: colors.textSecondary }]} numberOfLines={4}>
-                      {rouletteMovie.synopsis}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <TouchableOpacity
-                onPress={() => {
-                  const chosen = rouletteMovie;
-                  setRouletteMovie(null);
-                  openRateModal(chosen);
-                }}
-                style={[styles.modalPrimaryBtn, { backgroundColor: colors.primary, marginTop: 16 }]}
-              >
-                <Ionicons name="star" size={17} color={colors.primaryOn} />
-                <Text style={[styles.modalPrimaryBtnText, { color: colors.primaryOn }]}>
-                  ¡Ver y Calificar!
-                </Text>
-              </TouchableOpacity>
-
-              <View style={styles.rouletteSecondaryRow}>
-                {pendingMovies.length > 1 && (
-                  <TouchableOpacity
-                    onPress={handleSpinMovieRoulette}
-                    style={[styles.modalSecondaryBtn, { backgroundColor: colors.surfaceAlt, borderColor: colors.border, flex: 1 }]}
-                  >
-                    <Ionicons name="shuffle" size={16} color={colors.text} />
-                    <Text style={[styles.modalSecondaryBtnText, { color: colors.text }]}>
-                      Girar otra vez
-                    </Text>
-                  </TouchableOpacity>
-                )}
-                <TouchableOpacity
-                  onPress={() => setRouletteMovie(null)}
-                  style={[styles.modalSecondaryBtn, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}
-                >
-                  <Text style={[styles.modalSecondaryBtnText, { color: colors.textSecondary }]}>
-                    Cerrar
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-        </View>
-      </Modal>
-
-      {/* ================= MODAL: DETALLE Y CALIFICACIÓN DE PELÍCULA ================= */}
-      <Modal
-        visible={Boolean(selectedMovie)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedMovie(null)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.border, maxHeight: '90%' }]}>
-            {selectedMovie && (
-              <ScrollView
-                ref={rateMovieScrollRef}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                <View style={styles.modalHeader}>
-                  {selectedMovie.posterUrl ? (
-                    <Image
-                      source={{ uri: optimizePosterUrl(selectedMovie.posterUrl) }}
-                      style={styles.modalPosterThumb}
-                      resizeMode="cover"
-                      resizeMethod="resize"
-                    />
-                  ) : (
-                    <LinearGradient
-                      colors={[colors.primaryLight, colors.surfaceAlt]}
-                      style={[styles.modalPosterThumb, { alignItems: 'center', justifyContent: 'center' }]}
-                    >
-                      <Ionicons name="film" size={26} color={colors.primary} />
-                    </LinearGradient>
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.modalMetaBadgesRow}>
-                      <View style={[styles.genreBadge, { backgroundColor: colors.primaryLight }]}>
-                        <Text style={[styles.genreBadgeText, { color: colors.primary }]}>
-                          {selectedMovie.genre}
-                        </Text>
-                      </View>
-                      {selectedMovie.year ? (
-                        <Text style={[styles.modalYearTag, { color: colors.textMuted }]}>
-                          {selectedMovie.year}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <Text style={[styles.modalTitle, { color: colors.text }]} numberOfLines={2}>
-                      {selectedMovie.title}
-                    </Text>
-                    {selectedMovie.director ? (
-                      <Text style={[styles.modalDirectorText, { color: colors.textMuted }]} numberOfLines={1}>
-                        Dir. {selectedMovie.director}
-                      </Text>
-                    ) : null}
-                    <View style={[styles.modalProposerRow]}>
-                      <MiniAvatar
-                        uri={getAvatarUri(selectedMovie.addedBy)}
-                        name={getDisplayName(selectedMovie.addedBy)}
-                        size={16}
-                        bgColor={colors.primaryLight}
-                        textColor={colors.primary}
-                      />
-                      <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
-                        Propuesta por {getDisplayName(selectedMovie.addedBy)}
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => setSelectedMovie(null)}
-                    style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceAlt }]}
-                  >
-                    <Ionicons name="close" size={18} color={colors.textMuted} />
-                  </TouchableOpacity>
-                </View>
-
-                {selectedMovie.synopsis ? (
-                  <View style={[styles.synopsisBox, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-                    <Text style={[styles.synopsisLabel, { color: colors.textMuted }]}>SINOPSIS</Text>
-                    <Text style={[styles.synopsisText, { color: colors.textSecondary }]}>
-                      {selectedMovie.synopsis}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {selectedMovie.watchedDate ? (
-                  <View style={styles.modalWatchedDateBanner}>
-                    <Ionicons name="calendar-outline" size={13} color={colors.primary} />
-                    <Text style={[styles.modalWatchedDateText, { color: colors.textSecondary }]}>
-                      Vista juntos el {formatDisplayDate(selectedMovie.watchedDate)}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <View style={styles.modalRatingsContainer}>
-                  <View
-                    style={[
-                      styles.partnerRatingCard,
-                      {
-                        backgroundColor: isDark ? 'rgba(219, 39, 119, 0.12)' : '#fdf2f8',
-                        borderColor: isDark ? 'rgba(244, 114, 182, 0.25)' : '#fbcfe8',
-                      },
-                    ]}
-                  >
-                    <View style={styles.partnerRatingHeader}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <MiniAvatar
-                          uri={getAvatarUri('Karla')}
-                          name={getDisplayName('Karla')}
-                          size={24}
-                          bgColor="#fbcfe8"
-                          textColor="#be185d"
-                        />
-                        <Text style={[styles.partnerRatingName, { color: colors.text }]}>
-                          {getDisplayName('Karla')}
-                        </Text>
-                      </View>
-                      <Text style={[styles.partnerRatingValue, { color: isDark ? '#f472b6' : '#be185d' }]}>
-                        {tempRatingKarla}/5 ★
-                      </Text>
-                    </View>
-                    <View style={styles.starsPickerRow}>
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <TouchableOpacity key={star} onPress={() => setTempRatingKarla(star)}>
-                          <Ionicons
-                            name={star <= tempRatingKarla ? 'star' : 'star-outline'}
-                            size={28}
-                            color={isDark ? '#f472b6' : '#db2777'}
-                          />
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.partnerRatingCard,
-                      {
-                        backgroundColor: isDark ? 'rgba(2, 132, 199, 0.12)' : '#f0f9ff',
-                        borderColor: isDark ? 'rgba(56, 189, 248, 0.25)' : '#bae6fd',
-                      },
-                    ]}
-                  >
-                    <View style={styles.partnerRatingHeader}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <MiniAvatar
-                          uri={getAvatarUri('Javier')}
-                          name={getDisplayName('Javier')}
-                          size={24}
-                          bgColor="#bae6fd"
-                          textColor="#0369a1"
-                        />
-                        <Text style={[styles.partnerRatingName, { color: colors.text }]}>
-                          {getDisplayName('Javier')}
-                        </Text>
-                      </View>
-                      <Text style={[styles.partnerRatingValue, { color: isDark ? '#38bdf8' : '#0369a1' }]}>
-                        {tempRatingJavier}/5 ★
-                      </Text>
-                    </View>
-                    <View style={styles.starsPickerRow}>
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <TouchableOpacity key={star} onPress={() => setTempRatingJavier(star)}>
-                          <Ionicons
-                            name={star <= tempRatingJavier ? 'star' : 'star-outline'}
-                            size={28}
-                            color={isDark ? '#38bdf8' : '#0284c7'}
-                          />
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.modalLiveAvgBanner,
-                    {
-                      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.15)' : '#fef3c7',
-                      borderColor: isDark ? 'rgba(245, 158, 11, 0.35)' : '#fcd34d',
-                    },
-                  ]}
-                >
-                  <Ionicons name="star" size={15} color="#f59e0b" />
-                  <Text style={[styles.modalLiveAvgText, { color: isDark ? '#fbbf24' : '#b45309' }]}>
-                    Calificación de pareja: {((tempRatingKarla + tempRatingJavier) / 2).toFixed(1)} ★
-                  </Text>
-                </View>
-
-                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-                  Nuestra reseña o momento favorito
-                </Text>
-                <TextInput
-                  value={tempNotes}
-                  onChangeText={setTempNotes}
-                  onFocus={() => setTimeout(() => rateMovieScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                  placeholder="¿Qué les pareció o cómo la pasaron viéndola?"
-                  placeholderTextColor={colors.textMuted}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                  style={[
-                    styles.modalInput,
-                    {
-                      backgroundColor: colors.surfaceAlt,
-                      borderColor: colors.border,
-                      color: colors.text,
-                    },
-                  ]}
-                />
-
-                <TouchableOpacity
-                  onPress={() => void handleSaveMovieRating()}
-                  style={[styles.modalPrimaryBtn, { backgroundColor: colors.primary }]}
-                >
-                  <Ionicons name="checkmark-circle" size={18} color={colors.primaryOn} />
-                  <Text style={[styles.modalPrimaryBtnText, { color: colors.primaryOn }]}>
-                    Guardar Reseña
-                  </Text>
-                </TouchableOpacity>
-
-                <View style={styles.modalFooterActions}>
-                  {selectedMovie.watched && (
-                    <TouchableOpacity
-                      onPress={() => handleRemoveMovieReview(selectedMovie)}
-                      style={[
-                        styles.modalSecondaryBtn,
-                        {
-                          backgroundColor: isDark ? 'rgba(225, 29, 72, 0.14)' : '#fff1f2',
-                          borderColor: isDark ? 'rgba(225, 29, 72, 0.3)' : '#fecdd3',
-                          flex: 1,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="arrow-undo-outline" size={15} color="#e11d48" />
-                      <Text style={[styles.modalSecondaryBtnText, { color: '#e11d48' }]}>
-                        Volver a Por Ver
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity
-                    onPress={() => handleDeleteMovie(selectedMovie)}
-                    style={[
-                      styles.modalSecondaryBtn,
-                      {
-                        backgroundColor: colors.surfaceAlt,
-                        borderColor: colors.border,
-                        flex: selectedMovie.watched ? 0 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
-                    <Text style={[styles.modalSecondaryBtnText, { color: colors.textSecondary }]}>
-                      Eliminar
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </ScrollView>
-            )}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <MovieRatingModal
+        selectedMovie={selectedMovie}
+        onClose={() => setSelectedMovie(null)}
+        tempRatingKarla={tempRatingKarla}
+        setTempRatingKarla={setTempRatingKarla}
+        tempRatingJavier={tempRatingJavier}
+        setTempRatingJavier={setTempRatingJavier}
+        tempNotes={tempNotes}
+        setTempNotes={setTempNotes}
+        onSaveRating={handleSaveMovieRating}
+        onRemoveReview={handleRemoveMovieReview}
+        onDeleteMovie={handleDeleteMovie}
+        getDisplayName={getDisplayName}
+        getAvatarUri={getAvatarUri}
+        colors={colors}
+        isDark={isDark}
+        styles={styles}
+      />
+      <MovieMatchModal
+        visible={isMatchModalOpen}
+        onClose={() => setIsMatchModalOpen(false)}
+        movies={state.movies}
+        session={state.movieMatchSession}
+        currentProfile={currentProfile}
+        partnerDisplayName={getDisplayName(currentProfile === 'Karla' ? 'Javier' : 'Karla')}
+        onUpdateSession={(nextSession) => {
+          const nextState: MoviesAndPlansState = {
+            ...state,
+            movieMatchSession: nextSession,
+          };
+          setState(nextState);
+          void saveMoviesState(currentProfile, nextState);
+        }}
+      />
     </SafeAreaView>
   );
 };

@@ -17,18 +17,16 @@ jobs:
   eas:
     name: Expo EAS (${{ inputs.action || 'update' }})
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile-app
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: 'npm'
 
       - name: Setup Expo and EAS CLI
         uses: expo/expo-github-action@v8
@@ -36,35 +34,38 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Install Mobile Dependencies
+      - name: Install Monorepo Dependencies
         run: npm ci
 
-      - name: Typecheck Mobile App
-        run: npx tsc --noEmit
+      - name: Run Mobile Checks & Tests
+        run: npm --workspace=mobile-app test
 
       - name: Publish OTA Update
         if: ${{ inputs.action == 'update' }}
+        working-directory: mobile-app
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
-          EXPO_PUBLIC_MOBILE_API_KEY: ${{ secrets.EXPO_PUBLIC_MOBILE_API_KEY }}
+          EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
+          EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
         run: eas update --auto --non-interactive
 
       - name: Trigger EAS Android APK Build (Preview)
         if: ${{ inputs.action == 'build-apk' }}
+        working-directory: mobile-app
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
-          EXPO_PUBLIC_MOBILE_API_KEY: ${{ secrets.EXPO_PUBLIC_MOBILE_API_KEY }}
+          EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
+          EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
         run: eas build --platform android --profile preview --non-interactive --no-wait
 
       - name: Trigger EAS Production Build
         if: ${{ inputs.action == 'build-production' }}
+        working-directory: mobile-app
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
-          EXPO_PUBLIC_MOBILE_API_KEY: ${{ secrets.EXPO_PUBLIC_MOBILE_API_KEY }}
+          EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
+          EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
         run: eas build --platform all --profile production --non-interactive --no-wait

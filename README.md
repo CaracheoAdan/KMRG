@@ -1,6 +1,6 @@
 # KMRG
 
-Proyecto monorepo compuesto por un Backend en Node.js + Express + PostgreSQL, un Panel de Administración Web en React + Vite y una Aplicación Móvil en React Native + Expo. Todo estrictamente tipado con TypeScript (`strict: true`).
+Proyecto monorepo compuesto por un Backend en Node.js + Express + PostgreSQL y una Aplicación Móvil en React Native + Expo. Todo estrictamente tipado con TypeScript (`strict: true`).
 
 > **Documento de Referencia Obligatorio:** Consulta [ARCHITECTURE_AND_SECURITY.md](ARCHITECTURE_AND_SECURITY.md) para conocer las reglas de arquitectura, modelo de datos, autenticación por cookie `httpOnly` + CSRF, migraciones y directrices de seguridad.
 
@@ -9,7 +9,6 @@ Proyecto monorepo compuesto por un Backend en Node.js + Express + PostgreSQL, un
 ## Estructura del Proyecto
 
 - [`/backend`](backend): API REST con Express, Prisma ORM, validación con Zod, autenticación con cookie `httpOnly` (`kmrg_session`) + protección CSRF, logger estructurado con Pino, rate limiting y suite de tests con Vitest + Supertest.
-- [`/admin-web`](admin-web): Panel Web con React 18, Vite y Tailwind CSS para gestión de mensajes, hitos e interacciones.
 - [`/mobile-app`](mobile-app): Aplicación móvil React Native con Expo, sincronización offline-first de mensajes e hitos, confirmación de lectura con cola de reintentos y botón de interacción "Pensando en ti".
 
 ---
@@ -41,14 +40,7 @@ npm run prisma:seed
 npm run dev
 ```
 
-### 3. Admin Web
-```bash
-cd admin-web
-cp .env.example .env
-npm run dev
-```
-
-### 4. Mobile App
+### 3. Mobile App
 ```bash
 cd mobile-app
 cp .env.example .env
@@ -59,14 +51,16 @@ npm run start
 
 ## Verificación de Tipos y Tests
 
-Desde la raíz del monorepo puedes ejecutar la verificación estática de TypeScript y la suite de pruebas automatizadas del backend:
+Desde la raíz del monorepo puedes ejecutar la verificación estática de TypeScript y las suites de pruebas automatizadas:
 
 ```bash
-# Typecheck de los tres paquetes
+# Typecheck de los paquetes
 npx tsc --noEmit -p backend
-npx tsc --noEmit -p admin-web
 cd mobile-app && npx tsc --noEmit
 
 # Ejecutar tests de seguridad y contrato de la API en el backend (Vitest + Supertest)
 npm --workspace=backend test
+
+# Ejecutar checks y tests de la app móvil
+npm --workspace=mobile-app test
 ```

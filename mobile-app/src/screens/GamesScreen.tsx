@@ -29,11 +29,34 @@ import { TicTacToeArena } from '../components/games/TicTacToeArena';
 import { SudokuArena } from '../components/games/SudokuArena';
 import { ChessArena } from '../components/games/ChessArena';
 import { HangmanArena } from '../components/games/HangmanArena';
-import { HANGMAN_DICTIONARY } from '../components/games/hangmanDictionary';
 import { BattleshipArena } from '../components/games/BattleshipArena';
 import { DrawGuessArena } from '../components/games/DrawGuessArena';
 import { DominoArena } from '../components/games/DominoArena';
 import { UnoArena } from '../components/games/UnoArena';
+import { applyTicTacToeMove } from '../components/games/tictactoe/ticTacToeLogic';
+import {
+  clearSudokuPeerNotes,
+  createSudokuSession as buildSudokuSession,
+  isSudokuBoardComplete,
+  applySudokuDigit,
+  MAX_SUDOKU_MISTAKES,
+} from '../components/games/sudoku/sudokuLogic';
+import {
+  getValidChessMoves,
+  isKingCurrentlyInCheck,
+  calculateChessMaterialAdvantage,
+  applyChessMove,
+} from '../components/games/chess/chessLogic';
+import {
+  MAX_HANGMAN_WRONG,
+  sanitizeCustomHangmanWord,
+  pickRandomHangmanWord,
+  evaluateHangmanGuess,
+  countHangmanWrongGuesses,
+} from '../components/games/hangman/hangmanLogic';
+import {
+  applyBattleshipShot,
+} from '../components/games/battleship/battleshipLogic';
 import {
   startNewDominoGame,
   placeTileOnBoard,
@@ -124,137 +147,29 @@ const ALL_GAMES: Array<{
   { id: 'uno', label: 'UNO', icon: 'flame', description: 'Colores, +2, +4 y comodines', bgTint: '#fef2f2', iconColor: '#ef4444' },
 ];
 
-// HANGMAN_DICTIONARY se importa desde '../components/games/hangmanDictionary'
-
-const BASE_SUDOKU = [
-  [5, 3, 4, 6, 7, 8, 9, 1, 2],
-  [6, 7, 2, 1, 9, 5, 3, 4, 8],
-  [1, 9, 8, 3, 4, 2, 5, 6, 7],
-  [8, 5, 9, 7, 6, 1, 4, 2, 3],
-  [4, 2, 6, 8, 5, 3, 7, 9, 1],
-  [7, 1, 3, 9, 2, 4, 8, 5, 6],
-  [9, 6, 1, 5, 3, 7, 2, 8, 4],
-  [2, 8, 7, 4, 1, 9, 6, 3, 5],
-  [3, 4, 5, 2, 8, 6, 1, 7, 9],
-];
-
 type SavedSudokuSession = SudokuSessionState;
 
 function createGameUid(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-/**
- * Elimina de forma automática el número colocado de todas las notas candidatas
- * de su misma fila, columna y bloque 3x3.
- */
-function clearSudokuPeerNotes(
-  notes: Record<string, number[]>,
-  r: number,
-  c: number,
-  val: number
-): Record<string, number[]> {
-  const nextNotes: Record<string, number[]> = { ...notes };
-  delete nextNotes[`${r}-${c}`];
-  const boxRow = Math.floor(r / 3);
-  const boxCol = Math.floor(c / 3);
-
-  Object.keys(nextNotes).forEach((key) => {
-    const [krStr, kcStr] = key.split('-');
-    const kr = Number(krStr);
-    const kc = Number(kcStr);
-    const samePeer =
-      kr === r ||
-      kc === c ||
-      (Math.floor(kr / 3) === boxRow && Math.floor(kc / 3) === boxCol);
-    if (samePeer && Array.isArray(nextNotes[key])) {
-      const filtered = nextNotes[key].filter((n) => n !== val);
-      if (filtered.length > 0) {
-        nextNotes[key] = filtered;
-      } else {
-        delete nextNotes[key];
-      }
-    }
-  });
-
-  return nextNotes;
-}
-
 function createSudokuSession(difficulty: 'easy' | 'medium' | 'hard'): SavedSudokuSession {
-  const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-  for (let i = digits.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [digits[i], digits[j]] = [digits[j], digits[i]];
-  }
-
-  let solution = BASE_SUDOKU.map((row) => row.map((v) => digits[v - 1]));
-  if (Math.random() > 0.5) {
-    solution = solution.reverse();
-  }
-
-  const blanks = difficulty === 'easy' ? 28 : difficulty === 'medium' ? 40 : 50;
-  const board = solution.map((r) => [...r]);
-  const fixed = Array.from({ length: 9 }, () => Array(9).fill(true));
-
-  let removed = 0;
-  while (removed < blanks) {
-    const r = Math.floor(Math.random() * 9);
-    const c = Math.floor(Math.random() * 9);
-    if (board[r][c] !== 0) {
-      board[r][c] = 0;
-      fixed[r][c] = false;
-      removed++;
-    }
-  }
-
-  return {
-    sessionId: createGameUid('sud'),
-    difficulty,
-    board,
-    fixed,
-    solution,
-    notes: {},
-    score: 0,
-    mistakes: 0,
-    completed: false,
-    completedBy: null,
-    placedBy: {},
-    updatedAt: Date.now(),
-    version: 1,
-  };
+  return buildSudokuSession(difficulty, createGameUid('sud'));
 }
-
-const CHESS_SYMBOLS: Record<string, string> = {
-  'w-k': '♔',
-  'w-q': '♕',
-  'w-r': '♖',
-  'w-b': '♗',
-  'w-n': '♘',
-  'w-p': '♙',
-  'b-k': '♚',
-  'b-q': '♛',
-  'b-r': '♜',
-  'b-b': '♝',
-  'b-n': '♞',
-  'b-p': '♟',
-};
-
-const PIECE_VALUES: Record<string, number> = {
-  p: 1,
-  n: 3,
-  b: 3,
-  r: 5,
-  q: 9,
-  k: 0,
-};
 
 export const GamesScreen: React.FC = () => {
   const { colors, isDark, primaryColor } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const { profile, getDisplayName, getAvatarUri } = useProfile();
   const currentProfile = profile || 'Karla';
+  const partnerProfile: UserProfile = currentProfile === 'Karla' ? 'Javier' : 'Karla';
 
   const [activeGame, setActiveGame] = useState<GameTab | null>(null);
+  const [partnerPresence, setPartnerPresence] = useState<{ online: boolean; activeGame: GameTab | null }>({
+    online: false,
+    activeGame: null,
+  });
+  const gamesChannelRef = useRef<any>(null);
   const [pendingGameToLaunch, setPendingGameToLaunch] = useState<GameTab | null>(null);
   const [isDraggingShip, setIsDraggingShip] = useState<boolean>(false);
   const [gamesState, setGamesState] = useState<GamesState>(DEFAULT_GAMES_STATE);
@@ -281,7 +196,6 @@ export const GamesScreen: React.FC = () => {
   const victoryScale = useRef(new Animated.Value(0.5)).current;
 
   // --- Estado de Sudoku Cooperativo (compartido en tiempo real) ---
-  const MAX_SUDOKU_MISTAKES = 3;
   const fallbackSudokuRef = useRef<SavedSudokuSession | null>(null);
   if (!fallbackSudokuRef.current) {
     fallbackSudokuRef.current = createSudokuSession('easy');
@@ -302,46 +216,9 @@ export const GamesScreen: React.FC = () => {
   const [customHintInput, setCustomHintInput] = useState('');
   const [customCatInput, setCustomCatInput] = useState('Reto Especial');
 
-  // --- Estado de Battleship 10x10 (Drag & Rotate Fluido + Lanzamiento de Bala) ---
-  const [battleshipRadarMode, setBattleshipRadarMode] = useState<'attack' | 'fleet'>('attack');
-  const [selectedSetupShipId, setSelectedSetupShipId] = useState<string>('carrier');
-  const [setupOrientation, setSetupOrientation] = useState<'H' | 'V'>('H');
+  // --- Estado local de preparación para Battleship 10x10 ---
   const [localSetupFleet, setLocalSetupFleet] = useState<BattleshipShip[] | null>(null);
-  const dragSessionRef = useRef<{
-    shipId: string;
-    startCell: number;
-    lastCell: number;
-    didDragMove: boolean;
-    startedOnSelectedShip: boolean;
-  } | null>(null);
-
-  const [firingBullet, setFiringBullet] = useState<{
-    cellIdx: number;
-    isHit: boolean;
-  } | null>(null);
-  const bulletProgress = useRef(new Animated.Value(0)).current;
-  const explosionScale = useRef(new Animated.Value(0)).current;
-  const radarPulseAnim = useRef(new Animated.Value(0)).current;
-  const hitBannerScale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(radarPulseAnim, {
-          toValue: 1,
-          duration: 1400,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(radarPulseAnim, {
-          toValue: 0,
-          duration: 1400,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [radarPulseAnim]);
+  const isFiringBattleshipRef = useRef<boolean>(false);
 
   const triggerVictoryCelebration = useCallback(
     (data: VictoryCelebration) => {
@@ -358,9 +235,18 @@ export const GamesScreen: React.FC = () => {
   );
 
   const hasLoadedGamesRef = useRef<boolean>(false);
+  const lastLocalMutationAtRef = useRef<number>(0);
 
   const loadAll = useCallback(async (forceRefresh: boolean = false) => {
+    const startedAt = Date.now();
+    // Si hubo una mutación/reset local hace menos de 1.5s, evitar pisarla con una lectura en vuelo vieja
+    if (startedAt - lastLocalMutationAtRef.current < 1500) {
+      return;
+    }
     const loaded = await getGamesState(forceRefresh);
+    if (lastLocalMutationAtRef.current > startedAt) {
+      return;
+    }
     hasLoadedGamesRef.current = true;
     gamesStateRef.current = loaded;
     setGamesState(loaded);
@@ -397,43 +283,90 @@ export const GamesScreen: React.FC = () => {
       }
     });
 
+    const handleIncomingGames = (incomingPayload: any, sender?: string) => {
+      if (incomingPayload && sender !== currentProfile) {
+        void applyIncomingRealtimeGamesState(
+          gamesStateRef.current,
+          incomingPayload as GamesState
+        ).then((merged) => {
+          gamesStateRef.current = merged;
+          setGamesState(merged);
+        });
+      }
+    };
+
+    const syncPartnerPresence = (ch: any) => {
+      try {
+        const state = ch.presenceState?.() || {};
+        const partnerEntries = Object.values(state)
+          .flat()
+          .filter((entry: any) => entry?.profile === partnerProfile);
+        if (partnerEntries.length > 0) {
+          const latest: any = partnerEntries[partnerEntries.length - 1];
+          setPartnerPresence({
+            online: true,
+            activeGame: (latest?.activeGame as GameTab | null) || null,
+          });
+        } else {
+          setPartnerPresence({ online: false, activeGame: null });
+        }
+      } catch {
+        // Ignorar si presence no está disponible en mock/offline
+      }
+    };
+
     const channel = supabase
-      .channel('kmrg-games-sync')
+      .channel('kmrg-games-sync', { config: { presence: { key: currentProfile } } })
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'interactions' },
         (payload: any) => {
-          if (
-            payload.new?.type === 'sync_games_state' &&
-            payload.new?.payload &&
-            payload.new?.sender !== currentProfile
-          ) {
-            void applyIncomingRealtimeGamesState(
-              gamesStateRef.current,
-              payload.new.payload as GamesState
-            ).then((merged) => {
-              gamesStateRef.current = merged;
-              setGamesState(merged);
-            });
+          if (payload.new?.type === 'sync_games_state') {
+            handleIncomingGames(payload.new?.payload, payload.new?.sender);
           }
         }
       )
-      .subscribe();
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'couple_states' },
+        (payload: any) => {
+          if (payload.new?.state_key === 'sync_games_state') {
+            handleIncomingGames(payload.new?.payload, payload.new?.sender);
+          }
+        }
+      )
+      .on('presence', { event: 'sync' }, () => syncPartnerPresence(channel))
+      .on('presence', { event: 'join' }, () => syncPartnerPresence(channel))
+      .on('presence', { event: 'leave' }, () => syncPartnerPresence(channel))
+      .subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          void channel.track?.({ profile: currentProfile, activeGame });
+        }
+      });
+
+    gamesChannelRef.current = channel;
 
     return () => {
       unsubHome();
+      gamesChannelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [loadAll, currentProfile]);
+  }, [loadAll, currentProfile, partnerProfile]);
+
+  useEffect(() => {
+    void gamesChannelRef.current?.track?.({ profile: currentProfile, activeGame });
+  }, [activeGame, currentProfile]);
 
   const updateAndSyncGames = useCallback(
     async (nextOrUpdater: GamesState | ((prev: GamesState) => GamesState)) => {
+      lastLocalMutationAtRef.current = Date.now();
       const base = gamesStateRef.current;
       const next =
         typeof nextOrUpdater === 'function' ? nextOrUpdater(base) : nextOrUpdater;
       gamesStateRef.current = next;
       setGamesState(next);
       const saved = await saveGamesState(currentProfile, next);
+      lastLocalMutationAtRef.current = Date.now();
       gamesStateRef.current = saved;
       setGamesState(saved);
     },
@@ -442,18 +375,21 @@ export const GamesScreen: React.FC = () => {
 
   const persistSudoku = useCallback(
     async (nextSudoku: SavedSudokuSession) => {
-      const stamped: SavedSudokuSession = {
-        ...nextSudoku,
-        updatedAt: Date.now(),
-        version: (nextSudoku.version || 0) + 1,
-      };
-      await updateAndSyncGames((curr) => ({
-        ...curr,
-        sudoku: {
-          ...curr.sudoku,
-          session: stamped,
-        },
-      }));
+      await updateAndSyncGames((curr) => {
+        const prevSess = curr.sudoku?.session;
+        const stamped: SavedSudokuSession = {
+          ...nextSudoku,
+          updatedAt: Math.max(Date.now(), (Number(prevSess?.updatedAt) || 0) + 1),
+          version: (prevSess?.version || 0) + 1,
+        };
+        return {
+          ...curr,
+          sudoku: {
+            ...curr.sudoku,
+            session: stamped,
+          },
+        };
+      });
     },
     [updateAndSyncGames]
   );
@@ -544,7 +480,7 @@ export const GamesScreen: React.FC = () => {
           turn: ttt.round % 2 === 0 ? 'Karla' : 'Javier',
           round: (ttt.round || 1) + 1,
           version: (ttt.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(ttt.updatedAt) || 0) + 1),
         },
       };
     });
@@ -565,28 +501,32 @@ export const GamesScreen: React.FC = () => {
           moveOrder: [],
           turn: ttt.round % 2 === 0 ? 'Karla' : 'Javier',
           version: (ttt.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(ttt.updatedAt) || 0) + 1),
         },
       };
     });
   };
 
-  const prevTttStateRef = useRef<{ round: number; winner: 'Javier' | 'Karla' | 'Empate' | null }>({
+  const prevTttStateRef = useRef<{ round: number; winner: 'Javier' | 'Karla' | 'Empate' | null; wasActive: boolean }>({
     round: gamesState.ticTacToe.round || 1,
     winner: gamesState.ticTacToe.winner || null,
+    wasActive: false,
   });
 
   useEffect(() => {
     const ttt = gamesState.ticTacToe;
     const prev = prevTttStateRef.current;
     const winner = ttt.winner || null;
+    const isActive = activeGame === 'tictactoe';
 
     if (!winner && prev.winner !== null) {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       (winner === 'Karla' || winner === 'Javier') &&
-      (prev.winner !== winner || prev.round !== ttt.round) &&
-      activeGame === 'tictactoe'
+      (prev.winner !== winner || prev.round !== ttt.round)
     ) {
       triggerVictoryCelebration({
         winnerName: winner === 'Karla' ? 'Karlita' : 'Javier',
@@ -598,7 +538,7 @@ export const GamesScreen: React.FC = () => {
       });
     }
 
-    prevTttStateRef.current = { round: ttt.round || 1, winner };
+    prevTttStateRef.current = { round: ttt.round || 1, winner, wasActive: isActive };
   }, [gamesState.ticTacToe.winner, gamesState.ticTacToe.round, activeGame, handleNewTicTacToeRound, triggerVictoryCelebration]);
 
   const handleTicTacToePress = async (index: number) => {
@@ -613,47 +553,16 @@ export const GamesScreen: React.FC = () => {
       return;
     }
 
-    const newBoard = [...ttt.board];
-    let nextMoveOrder = [...(ttt.moveOrder || [])];
-    if (ttt.infiniteMode) {
-      const playerOrder = nextMoveOrder.filter((pos) => newBoard[pos] === ttt.turn);
-      if (playerOrder.length >= 3) {
-        const oldestIdx = playerOrder[0];
-        newBoard[oldestIdx] = null;
-        nextMoveOrder = nextMoveOrder.filter((pos) => pos !== oldestIdx);
-      }
-      nextMoveOrder.push(index);
-    }
-    newBoard[index] = ttt.turn;
+    const res = applyTicTacToeMove({
+      board: ttt.board,
+      moveOrder: ttt.moveOrder || [],
+      turn: ttt.turn,
+      index,
+      infiniteMode: Boolean(ttt.infiniteMode),
+    });
+    if (!res.valid) return;
 
-    const lines = [
-      [0, 1, 2],
-      [3, 4, 5],
-      [6, 7, 8],
-      [0, 3, 6],
-      [1, 4, 7],
-      [2, 5, 8],
-      [0, 4, 8],
-      [2, 4, 6],
-    ];
-
-    let winner: 'Javier' | 'Karla' | 'Empate' | null = null;
-    let winningLine: number[] | null = null;
-
-    for (const line of lines) {
-      const [a, b, c] = line;
-      if (newBoard[a] && newBoard[a] === newBoard[b] && newBoard[a] === newBoard[c]) {
-        winner = newBoard[a];
-        winningLine = line;
-        break;
-      }
-    }
-
-    if (!winner && newBoard.every((cell) => cell !== null)) {
-      winner = 'Empate';
-    }
-
-    const nextTurn = ttt.turn === 'Karla' ? 'Javier' : 'Karla';
+    const winner = res.winner;
     const nextScoreKarla = winner === 'Karla' ? ttt.scoreKarla + 1 : ttt.scoreKarla;
     const nextScoreJavier = winner === 'Javier' ? ttt.scoreJavier + 1 : ttt.scoreJavier;
 
@@ -675,10 +584,10 @@ export const GamesScreen: React.FC = () => {
       leaderboard: nextLeaderboard,
       ticTacToe: {
         ...ttt,
-        board: newBoard,
-        winningLine,
-        moveOrder: nextMoveOrder,
-        turn: nextTurn,
+        board: res.board,
+        winningLine: res.winningLine,
+        moveOrder: res.moveOrder,
+        turn: res.nextTurn,
         winner,
         scoreKarla: nextScoreKarla,
         scoreJavier: nextScoreJavier,
@@ -694,6 +603,7 @@ export const GamesScreen: React.FC = () => {
   const handleNewSudokuGame = useCallback(
     async (diff: 'easy' | 'medium' | 'hard') => {
       const fresh = createSudokuSession(diff);
+      fallbackSudokuRef.current = fresh;
       setSelectedSudokuCell(null);
       setVictoryCelebration(null);
       await persistSudoku(fresh);
@@ -714,19 +624,23 @@ export const GamesScreen: React.FC = () => {
     }
   }, [activeGame, gamesState.sudoku?.session, persistSudoku]);
 
-  const prevSudokuCompletionRef = useRef<{ sessionId?: string; completed: boolean }>({
+  const prevSudokuCompletionRef = useRef<{ sessionId?: string; completed: boolean; wasActive: boolean }>({
     sessionId: sudoku.sessionId,
     completed: sudoku.completed,
+    wasActive: false,
   });
 
   useEffect(() => {
     const prev = prevSudokuCompletionRef.current;
+    const isActive = activeGame === 'sudoku';
     if (!sudoku.completed && prev.completed) {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       sudoku.completed &&
-      (!prev.completed || prev.sessionId !== sudoku.sessionId) &&
-      activeGame === 'sudoku'
+      (!prev.completed || prev.sessionId !== sudoku.sessionId)
     ) {
       const finisher = sudoku.completedBy || currentProfile;
       triggerVictoryCelebration({
@@ -741,6 +655,7 @@ export const GamesScreen: React.FC = () => {
     prevSudokuCompletionRef.current = {
       sessionId: sudoku.sessionId,
       completed: sudoku.completed,
+      wasActive: isActive,
     };
   }, [
     sudoku.completed,
@@ -770,85 +685,30 @@ export const GamesScreen: React.FC = () => {
     const latestSudoku = gamesStateRef.current.sudoku?.session || sudoku;
     if (!selectedSudokuCell || latestSudoku.completed || latestSudoku.mistakes >= MAX_SUDOKU_MISTAKES) return;
     const [r, c] = selectedSudokuCell;
-    if (latestSudoku.fixed[r][c]) return;
 
-    const cellKey = `${r}-${c}`;
+    const result = applySudokuDigit({
+      session: latestSudoku,
+      row: r,
+      col: c,
+      num,
+      isNoteMode,
+      player: currentProfile,
+    });
+    if (!result.changed) return;
 
-    if (num === 0) {
-      const nextBoard = latestSudoku.board.map((row) => [...row]);
-      nextBoard[r][c] = 0;
-      const nextNotes = { ...latestSudoku.notes };
-      delete nextNotes[cellKey];
-      const nextPlacedBy = { ...(latestSudoku.placedBy || {}) };
-      delete nextPlacedBy[cellKey];
-      await persistSudoku({
-        ...latestSudoku,
-        board: nextBoard,
-        notes: nextNotes,
-        placedBy: nextPlacedBy,
-      });
-      return;
-    }
-
-    if (isNoteMode && latestSudoku.board[r][c] === 0) {
-      const currentNotes = latestSudoku.notes[cellKey] || [];
-      const nextCellNotes = currentNotes.includes(num)
-        ? currentNotes.filter((n) => n !== num)
-        : [...currentNotes, num].sort();
-      await persistSudoku({
-        ...latestSudoku,
-        notes: { ...latestSudoku.notes, [cellKey]: nextCellNotes },
-      });
-      return;
-    }
-
-    const correctVal = latestSudoku.solution[r][c];
-    const nextBoard = latestSudoku.board.map((row) => [...row]);
-    const wasAlreadyCorrect = latestSudoku.board[r][c] === correctVal;
-    nextBoard[r][c] = num;
-
-    let nextScore = latestSudoku.score;
-    let nextMistakes = latestSudoku.mistakes;
-    let nextNotes = latestSudoku.notes;
-    const nextPlacedBy = { ...(latestSudoku.placedBy || {}) };
-    const mult = latestSudoku.difficulty === 'easy' ? 1 : latestSudoku.difficulty === 'medium' ? 1.5 : 2;
-
-    if (num === correctVal) {
-      if (!wasAlreadyCorrect) {
-        nextScore += Math.round(50 * mult);
-      }
-      nextPlacedBy[cellKey] = currentProfile;
-      nextNotes = clearSudokuPeerNotes(latestSudoku.notes, r, c, num);
-    } else {
-      nextMistakes += 1;
-      nextScore = Math.max(0, nextScore - 20);
-      if (nextMistakes >= MAX_SUDOKU_MISTAKES) {
-        sudokuInputRef.current?.blur();
-      }
-    }
-
-    const isComplete = nextBoard.every((row, ri) =>
-      row.every((cell, ci) => cell === latestSudoku.solution[ri][ci])
-    );
-
-    if (isComplete) {
+    if (result.hitGameOver || result.justCompleted) {
       sudokuInputRef.current?.blur();
-      const bonus = Math.round(500 * mult);
-      const finalScore = nextScore + bonus;
-      const completedSession: SavedSudokuSession = {
-        ...latestSudoku,
-        board: nextBoard,
-        notes: nextNotes,
-        placedBy: nextPlacedBy,
-        score: finalScore,
-        mistakes: nextMistakes,
-        completed: true,
-        completedBy: currentProfile,
-        updatedAt: Date.now(),
-        version: (latestSudoku.version || 0) + 1,
-      };
+    }
 
+    if (result.justCompleted) {
       await updateAndSyncGames((curr) => {
+        const prevSess = curr.sudoku?.session;
+        const completedSession: SavedSudokuSession = {
+          ...result.nextSession,
+          updatedAt: Math.max(Date.now(), (Number(prevSess?.updatedAt) || 0) + 1),
+          version: Math.max(result.nextSession.version || 0, prevSess?.version || 0) + 1,
+        };
+        const finalScore = completedSession.score;
         const bestK =
           currentProfile === 'Karla'
             ? Math.max(curr.sudoku.bestScoreKarla, finalScore)
@@ -879,14 +739,7 @@ export const GamesScreen: React.FC = () => {
       return;
     }
 
-    await persistSudoku({
-      ...latestSudoku,
-      board: nextBoard,
-      notes: nextNotes,
-      placedBy: nextPlacedBy,
-      score: nextScore,
-      mistakes: nextMistakes,
-    });
+    await persistSudoku(result.nextSession);
   };
 
   const handleSudokuHint = async () => {
@@ -912,18 +765,19 @@ export const GamesScreen: React.FC = () => {
       const mult = latestSudoku.difficulty === 'easy' ? 1 : latestSudoku.difficulty === 'medium' ? 1.5 : 2;
       const bonus = Math.round(500 * mult);
       const finalScore = Math.max(0, latestSudoku.score - 15) + bonus;
-      const completedSession: SavedSudokuSession = {
-        ...latestSudoku,
-        board: nextBoard,
-        notes: nextNotes,
-        placedBy: nextPlacedBy,
-        score: finalScore,
-        completed: true,
-        completedBy: currentProfile,
-        updatedAt: Date.now(),
-        version: (latestSudoku.version || 0) + 1,
-      };
       await updateAndSyncGames((curr) => {
+        const prevSess = curr.sudoku?.session;
+        const completedSession: SavedSudokuSession = {
+          ...latestSudoku,
+          board: nextBoard,
+          notes: nextNotes,
+          placedBy: nextPlacedBy,
+          score: finalScore,
+          completed: true,
+          completedBy: currentProfile,
+          updatedAt: Math.max(Date.now(), (Number(prevSess?.updatedAt) || 0) + 1),
+          version: Math.max(latestSudoku.version || 0, prevSess?.version || 0) + 1,
+        };
         const bestK =
           currentProfile === 'Karla'
             ? Math.max(curr.sudoku.bestScoreKarla, finalScore)
@@ -978,129 +832,20 @@ export const GamesScreen: React.FC = () => {
   // =========================================================================
   // 3. AJEDREZ
   // =========================================================================
-  const getValidChessMoves = useCallback(
-    (board: Array<Array<ChessPiece | null>>, r: number, c: number): Array<[number, number]> => {
-      const piece = board[r]?.[c];
-      if (!piece) return [];
-
-      const moves: Array<[number, number]> = [];
-      const inBounds = (row: number, col: number) => row >= 0 && row < 8 && col >= 0 && col < 8;
-      const isEnemy = (row: number, col: number) =>
-        inBounds(row, col) && board[row][col] !== null && board[row][col]?.color !== piece.color;
-      const isEmpty = (row: number, col: number) => inBounds(row, col) && board[row][col] === null;
-
-      if (piece.type === 'p') {
-        const dir = piece.color === 'w' ? -1 : 1;
-        const startRow = piece.color === 'w' ? 6 : 1;
-        if (isEmpty(r + dir, c)) {
-          moves.push([r + dir, c]);
-          if (r === startRow && isEmpty(r + dir * 2, c)) {
-            moves.push([r + dir * 2, c]);
-          }
-        }
-        if (isEnemy(r + dir, c - 1)) moves.push([r + dir, c - 1]);
-        if (isEnemy(r + dir, c + 1)) moves.push([r + dir, c + 1]);
-      } else if (piece.type === 'n') {
-        const jumps = [
-          [-2, -1],
-          [-2, 1],
-          [-1, -2],
-          [-1, 2],
-          [1, -2],
-          [1, 2],
-          [2, -1],
-          [2, 1],
-        ];
-        for (const [dr, dc] of jumps) {
-          if (isEmpty(r + dr, c + dc) || isEnemy(r + dr, c + dc)) {
-            moves.push([r + dr, c + dc]);
-          }
-        }
-      } else if (piece.type === 'k') {
-        for (let dr = -1; dr <= 1; dr++) {
-          for (let dc = -1; dc <= 1; dc++) {
-            if (dr === 0 && dc === 0) continue;
-            if (isEmpty(r + dr, c + dc) || isEnemy(r + dr, c + dc)) {
-              moves.push([r + dr, c + dc]);
-            }
-          }
-        }
-      } else {
-        const dirs: Array<[number, number]> = [];
-        if (piece.type === 'r' || piece.type === 'q') {
-          dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
-        }
-        if (piece.type === 'b' || piece.type === 'q') {
-          dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
-        }
-        for (const [dr, dc] of dirs) {
-          let nr = r + dr;
-          let nc = c + dc;
-          while (inBounds(nr, nc)) {
-            if (isEmpty(nr, nc)) {
-              moves.push([nr, nc]);
-            } else {
-              if (isEnemy(nr, nc)) moves.push([nr, nc]);
-              break;
-            }
-            nr += dr;
-            nc += dc;
-          }
-        }
-      }
-      return moves;
-    },
-    []
+  const isKingInCheck = useMemo(
+    () => isKingCurrentlyInCheck(gamesState.chess.board, gamesState.chess.turn),
+    [gamesState.chess.board, gamesState.chess.turn]
   );
 
-  const isKingInCheck = useMemo(() => {
-    const board = gamesState.chess.board;
-    const currentTurn = gamesState.chess.turn;
-    let kingPos: [number, number] | null = null;
-
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        const p = board[r]?.[c];
-        if (p && p.type === 'k' && p.color === currentTurn) {
-          kingPos = [r, c];
-          break;
-        }
-      }
-    }
-    if (!kingPos) return false;
-
-    const enemyColor = currentTurn === 'w' ? 'b' : 'w';
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        const p = board[r]?.[c];
-        if (p && p.color === enemyColor) {
-          const moves = getValidChessMoves(board, r, c);
-          if (moves.some(([mr, mc]) => mr === kingPos![0] && mc === kingPos![1])) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }, [gamesState.chess.board, gamesState.chess.turn, getValidChessMoves]);
-
-  const materialAdvantage = useMemo(() => {
-    let scoreW = 0;
-    let scoreB = 0;
-    for (const row of gamesState.chess.board) {
-      for (const p of row) {
-        if (!p) continue;
-        if (p.color === 'w') scoreW += PIECE_VALUES[p.type] || 0;
-        else scoreB += PIECE_VALUES[p.type] || 0;
-      }
-    }
-    return scoreW - scoreB;
-  }, [gamesState.chess.board]);
+  const materialAdvantage = useMemo(
+    () => calculateChessMaterialAdvantage(gamesState.chess.board),
+    [gamesState.chess.board]
+  );
 
   const validChessTargets = useMemo(() => {
     if (!selectedChessPos) return [];
     return getValidChessMoves(gamesState.chess.board, selectedChessPos[0], selectedChessPos[1]);
-  }, [selectedChessPos, gamesState.chess.board, getValidChessMoves]);
+  }, [selectedChessPos, gamesState.chess.board]);
 
   const handleResetChess = useCallback(
     (skipConfirm = false) => {
@@ -1121,7 +866,7 @@ export const GamesScreen: React.FC = () => {
             winner: null,
             moveHistory: [],
             version: (curr.chess.version || 0) + 1,
-            updatedAt: Date.now(),
+            updatedAt: Math.max(Date.now(), (Number(curr.chess.updatedAt) || 0) + 1),
           },
         }));
       };
@@ -1143,22 +888,26 @@ export const GamesScreen: React.FC = () => {
     [updateAndSyncGames]
   );
 
-  const prevChessStateRef = useRef<{ matchId?: string; winner: 'w' | 'b' | 'draw' | null }>({
+  const prevChessStateRef = useRef<{ matchId?: string; winner: 'w' | 'b' | 'draw' | null; wasActive: boolean }>({
     matchId: gamesState.chess.matchId,
     winner: gamesState.chess.winner || null,
+    wasActive: false,
   });
 
   useEffect(() => {
     const chess = gamesState.chess;
     const prev = prevChessStateRef.current;
     const winner = chess.winner || null;
+    const isActive = activeGame === 'chess';
 
     if (!winner && prev.winner !== null) {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       (winner === 'w' || winner === 'b') &&
-      (prev.winner !== winner || prev.matchId !== chess.matchId) &&
-      activeGame === 'chess'
+      (prev.winner !== winner || prev.matchId !== chess.matchId)
     ) {
       triggerVictoryCelebration({
         winnerName: winner === 'w' ? 'Karlita' : 'Javier',
@@ -1170,7 +919,7 @@ export const GamesScreen: React.FC = () => {
       });
     }
 
-    prevChessStateRef.current = { matchId: chess.matchId, winner };
+    prevChessStateRef.current = { matchId: chess.matchId, winner, wasActive: isActive };
   }, [gamesState.chess.winner, gamesState.chess.matchId, activeGame, handleResetChess, triggerVictoryCelebration]);
 
   const handleChessCellPress = async (
@@ -1205,45 +954,21 @@ export const GamesScreen: React.FC = () => {
 
         setChessHistory((prev) => [...prev.slice(-10), chess]);
 
-        const nextBoard = chess.board.map((row) => [...row]);
-        const targetPiece = nextBoard[r][c];
+        const moveRes = applyChessMove({
+          board: chess.board,
+          from: [sr, sc],
+          to: [r, c],
+          capturedByW: chess.capturedByW,
+          capturedByB: chess.capturedByB,
+          moveHistory: chess.moveHistory || [],
+          promoteTo,
+        });
 
-        const isPromoMove = movingPiece.type === 'p' && (r === 0 || r === 7);
-        const promotedType = isPromoMove ? (promoteTo || 'q') : movingPiece.type;
-        const promotedPiece: ChessPiece = { type: promotedType, color: movingPiece.color };
-
-        nextBoard[r][c] = promotedPiece;
-        nextBoard[sr][sc] = null;
-
-        const COLS_LETTERS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-        const PIECE_PREFIX: Record<ChessPiece['type'], string> = {
-          k: 'R',
-          q: 'D',
-          r: 'T',
-          b: 'A',
-          n: 'C',
-          p: '',
-        };
-        const fromSq = `${COLS_LETTERS[sc]}${8 - sr}`;
-        const toSq = `${COLS_LETTERS[c]}${8 - r}`;
-        const promoSuffix = isPromoMove ? `=${PIECE_PREFIX[promotedType]}` : '';
-        const moveLabel = `${PIECE_PREFIX[movingPiece.type]}${fromSq}${targetPiece ? '×' : '→'}${toSq}${promoSuffix}`;
-        const nextMoveHistory = [...(chess.moveHistory || []), moveLabel];
-
-        const capturedSymbol = targetPiece
-          ? CHESS_SYMBOLS[`${targetPiece.color}-${targetPiece.type}`]
-          : null;
-
-        const nextCapturedW =
-          movingPiece.color === 'w' && capturedSymbol
-            ? [...chess.capturedByW, capturedSymbol]
-            : chess.capturedByW;
-        const nextCapturedB =
-          movingPiece.color === 'b' && capturedSymbol
-            ? [...chess.capturedByB, capturedSymbol]
-            : chess.capturedByB;
-
-        const nextWinner = targetPiece?.type === 'k' ? movingPiece.color : null;
+        const nextBoard = moveRes.nextBoard;
+        const nextCapturedW = moveRes.nextCapturedW;
+        const nextCapturedB = moveRes.nextCapturedB;
+        const nextMoveHistory = moveRes.nextMoveHistory;
+        const nextWinner = moveRes.winner;
         const nextWinsKarla = nextWinner === 'w' ? (chess.winsKarla || 0) + 1 : chess.winsKarla || 0;
         const nextWinsJavier = nextWinner === 'b' ? (chess.winsJavier || 0) + 1 : chess.winsJavier || 0;
 
@@ -1317,15 +1042,14 @@ export const GamesScreen: React.FC = () => {
   // 4. EL AHORCADO
   // =========================================================================
   const hangman = gamesState.hangman;
-  const wrongGuessesCount = hangman.guessed.filter((l) => !hangman.word.includes(l)).length;
-  const maxWrong = 6;
+  const wrongGuessesCount = countHangmanWrongGuesses(hangman.word, hangman.guessed);
+  const maxWrong = MAX_HANGMAN_WRONG;
 
   const handleRandomHangmanWord = useCallback(async () => {
     setVictoryCelebration(null);
     await updateAndSyncGames((curr) => {
       const hm = curr.hangman;
-      const available = HANGMAN_DICTIONARY.filter((d) => d.word !== hm.word);
-      const pick = available[Math.floor(Math.random() * available.length)] || HANGMAN_DICTIONARY[0];
+      const pick = pickRandomHangmanWord(hm.word);
       return {
         ...curr,
         hangman: {
@@ -1341,25 +1065,29 @@ export const GamesScreen: React.FC = () => {
           status: 'playing',
           winner: null,
           version: (hm.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(hm.updatedAt) || 0) + 1),
         },
       };
     });
   }, [updateAndSyncGames]);
 
-  const prevHangmanStateRef = useRef<{ roundId?: string; status: 'playing' | 'won' | 'lost' }>({
+  const prevHangmanStateRef = useRef<{ roundId?: string; status: 'playing' | 'won' | 'lost'; wasActive: boolean }>({
     roundId: hangman.roundId,
     status: hangman.status,
+    wasActive: false,
   });
 
   useEffect(() => {
     const prev = prevHangmanStateRef.current;
+    const isActive = activeGame === 'hangman';
     if (hangman.status === 'playing' && (prev.status !== 'playing' || prev.roundId !== hangman.roundId)) {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       hangman.status === 'won' &&
-      (prev.status !== 'won' || prev.roundId !== hangman.roundId) &&
-      activeGame === 'hangman'
+      (prev.status !== 'won' || prev.roundId !== hangman.roundId)
     ) {
       const winnerProfile = hangman.winner || currentProfile;
       const winnerLabel = getDisplayName(winnerProfile);
@@ -1378,6 +1106,7 @@ export const GamesScreen: React.FC = () => {
     prevHangmanStateRef.current = {
       roundId: hangman.roundId,
       status: hangman.status,
+      wasActive: isActive,
     };
   }, [
     hangman.status,
@@ -1407,30 +1136,26 @@ export const GamesScreen: React.FC = () => {
     if (unguessedLetters.length === 0) return;
 
     const pick = unguessedLetters[Math.floor(Math.random() * unguessedLetters.length)];
-    const nextGuessed = [...hm.guessed, pick];
-    const allRevealed = hm.word
-      .split('')
-      .every((ch) => ch === ' ' || nextGuessed.includes(ch));
+    const evalRes = evaluateHangmanGuess({
+      word: hm.word,
+      guessed: hm.guessed,
+      letter: pick,
+      streak: hm.streak || 0,
+      scoreKarla: hm.scoreKarla || 0,
+      scoreJavier: hm.scoreJavier || 0,
+      player: currentProfile,
+    });
 
-    let nextStatus: 'playing' | 'won' | 'lost' = 'playing';
-    let nextScoreKarla = hm.scoreKarla || 0;
-    let nextScoreJavier = hm.scoreJavier || 0;
-    let nextStreak = hm.streak || 0;
-    let nextLb = curr.leaderboard;
-
-    if (allRevealed) {
-      nextStatus = 'won';
-      nextStreak += 1;
-      if (currentProfile === 'Karla') nextScoreKarla += 1;
-      else nextScoreJavier += 1;
-      nextLb = addLeaderboardReward(
-        curr,
-        currentProfile,
-        UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
-        UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
-        'hangman'
-      );
-    }
+    const nextLb =
+      evalRes.status === 'won'
+        ? addLeaderboardReward(
+            curr,
+            currentProfile,
+            UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
+            UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
+            'hangman'
+          )
+        : curr.leaderboard;
 
     await updateAndSyncGames({
       ...curr,
@@ -1438,13 +1163,13 @@ export const GamesScreen: React.FC = () => {
       hangman: {
         ...hm,
         roundId: hm.roundId || createGameUid('hm'),
-        guessed: nextGuessed,
+        guessed: evalRes.nextGuessed,
         hintUsed: true,
-        status: nextStatus,
-        winner: nextStatus === 'won' ? currentProfile : null,
-        scoreKarla: nextScoreKarla,
-        scoreJavier: nextScoreJavier,
-        streak: nextStreak,
+        status: evalRes.status,
+        winner: evalRes.winner,
+        scoreKarla: evalRes.scoreKarla,
+        scoreJavier: evalRes.scoreJavier,
+        streak: evalRes.streak,
         version: (hm.version || 0) + 1,
         updatedAt: Date.now(),
       },
@@ -1456,35 +1181,26 @@ export const GamesScreen: React.FC = () => {
     const hm = curr.hangman;
     if (hm.status !== 'playing' || hm.guessed.includes(letter)) return;
 
-    const nextGuessed = [...hm.guessed, letter];
-    const nextWrong = nextGuessed.filter((l) => !hm.word.includes(l)).length;
+    const evalRes = evaluateHangmanGuess({
+      word: hm.word,
+      guessed: hm.guessed,
+      letter,
+      streak: hm.streak || 0,
+      scoreKarla: hm.scoreKarla || 0,
+      scoreJavier: hm.scoreJavier || 0,
+      player: currentProfile,
+    });
 
-    const allRevealed = hm.word
-      .split('')
-      .every((ch) => ch === ' ' || nextGuessed.includes(ch));
-
-    let nextStatus: 'playing' | 'won' | 'lost' = 'playing';
-    let nextScoreKarla = hm.scoreKarla || 0;
-    let nextScoreJavier = hm.scoreJavier || 0;
-    let nextStreak = hm.streak || 0;
-    let nextLb = curr.leaderboard;
-
-    if (allRevealed) {
-      nextStatus = 'won';
-      nextStreak += 1;
-      if (currentProfile === 'Karla') nextScoreKarla += 1;
-      else nextScoreJavier += 1;
-      nextLb = addLeaderboardReward(
-        curr,
-        currentProfile,
-        UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
-        UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
-        'hangman'
-      );
-    } else if (nextWrong >= maxWrong) {
-      nextStatus = 'lost';
-      nextStreak = 0;
-    }
+    const nextLb =
+      evalRes.status === 'won'
+        ? addLeaderboardReward(
+            curr,
+            currentProfile,
+            UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
+            UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
+            'hangman'
+          )
+        : curr.leaderboard;
 
     await updateAndSyncGames({
       ...curr,
@@ -1492,12 +1208,12 @@ export const GamesScreen: React.FC = () => {
       hangman: {
         ...hm,
         roundId: hm.roundId || createGameUid('hm'),
-        guessed: nextGuessed,
-        status: nextStatus,
-        winner: nextStatus === 'won' ? currentProfile : null,
-        scoreKarla: nextScoreKarla,
-        scoreJavier: nextScoreJavier,
-        streak: nextStreak,
+        guessed: evalRes.nextGuessed,
+        status: evalRes.status,
+        winner: evalRes.winner,
+        scoreKarla: evalRes.scoreKarla,
+        scoreJavier: evalRes.scoreJavier,
+        streak: evalRes.streak,
         version: (hm.version || 0) + 1,
         updatedAt: Date.now(),
       },
@@ -1505,12 +1221,7 @@ export const GamesScreen: React.FC = () => {
   };
 
   const handleSaveCustomHangman = async () => {
-    const cleaned = customWordInput
-      .trim()
-      .toUpperCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^A-ZÑ ]/g, '');
+    const cleaned = sanitizeCustomHangmanWord(customWordInput);
 
     if (cleaned.length < 2) {
       Alert.alert('Palabra muy corta', 'Escribe una palabra de al menos 2 letras.');
@@ -1535,7 +1246,7 @@ export const GamesScreen: React.FC = () => {
           status: 'playing',
           winner: null,
           version: (hm.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(hm.updatedAt) || 0) + 1),
         },
       };
     });
@@ -1549,29 +1260,6 @@ export const GamesScreen: React.FC = () => {
   // 5. BATTLESHIP PRO 10x10 (BATALLA NAVAL DE MESA CON INVITACIÓN Y DESPLIEGUE)
   // =========================================================================
   const bs = gamesState.battleship || DEFAULT_GAMES_STATE.battleship;
-  const ROW_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
-  const COL_NUMBERS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
-
-  const isShipSunk = (ship: BattleshipShip, shots: number[]): boolean =>
-    ship.cells.every((c) => shots.includes(c));
-
-  const remainingShipsKarla = useMemo(
-    () => bs.fleetKarla.filter((s) => !isShipSunk(s, bs.shotsByJavier)).length,
-    [bs.fleetKarla, bs.shotsByJavier]
-  );
-
-  const remainingShipsJavier = useMemo(
-    () => bs.fleetJavier.filter((s) => !isShipSunk(s, bs.shotsByKarla)).length,
-    [bs.fleetJavier, bs.shotsByKarla]
-  );
-
-  const syncedMyFleet = currentProfile === 'Karla' ? bs.fleetKarla : bs.fleetJavier;
-  const myFleet = bs.phase === 'setup' && localSetupFleet ? localSetupFleet : syncedMyFleet;
-  const enemyFleet = currentProfile === 'Karla' ? bs.fleetJavier : bs.fleetKarla;
-  const myShots = currentProfile === 'Karla' ? bs.shotsByKarla : bs.shotsByJavier;
-  const enemyShotsAtMe = currentProfile === 'Karla' ? bs.shotsByJavier : bs.shotsByKarla;
-  const amIReady = currentProfile === 'Karla' ? bs.readyKarla : bs.readyJavier;
-  const isPartnerReady = currentProfile === 'Karla' ? bs.readyJavier : bs.readyKarla;
 
   useEffect(() => {
     if (bs.phase === 'setup') {
@@ -1581,21 +1269,25 @@ export const GamesScreen: React.FC = () => {
     }
   }, [bs.phase, currentProfile, bs.fleetKarla, bs.fleetJavier]);
 
-  const prevBsStateRef = useRef<{ matchId?: string; winner: 'Karla' | 'Javier' | null }>({
+  const prevBsStateRef = useRef<{ matchId?: string; winner: 'Karla' | 'Javier' | null; wasActive: boolean }>({
     matchId: bs.matchId,
     winner: bs.winner || null,
+    wasActive: false,
   });
 
   useEffect(() => {
     const prev = prevBsStateRef.current;
     const currentWinner = bs.winner || null;
+    const isActive = activeGame === 'battleship';
 
     if (!currentWinner && prev.winner !== null) {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       currentWinner &&
-      (prev.winner === null || prev.matchId !== bs.matchId) &&
-      activeGame === 'battleship'
+      (prev.winner === null || prev.matchId !== bs.matchId)
     ) {
       const didIWin = currentWinner === currentProfile;
       triggerVictoryCelebration({
@@ -1609,111 +1301,12 @@ export const GamesScreen: React.FC = () => {
         onPlayAgain: () => void handleResetBattleship(),
       });
     }
-    prevBsStateRef.current = { matchId: bs.matchId, winner: currentWinner };
+    prevBsStateRef.current = { matchId: bs.matchId, winner: currentWinner, wasActive: isActive };
   }, [bs.winner, bs.matchId, activeGame, currentProfile, getDisplayName, triggerVictoryCelebration]);
-
-  // Helper inteligente sin colisiones ni errores: busca la casilla libre más cercana en el tablero 10x10
-  const findNearestValidCellsForShip = (
-    fleet: BattleshipShip[],
-    shipId: string,
-    size: number,
-    targetRow: number,
-    targetCol: number,
-    orientation: 'H' | 'V'
-  ): number[] | null => {
-    const occupied = new Set<number>();
-    fleet.forEach((s) => {
-      if (s.id !== shipId) {
-        s.cells.forEach((c) => occupied.add(c));
-      }
-    });
-
-    const maxR = orientation === 'V' ? 10 - size : 9;
-    const maxC = orientation === 'H' ? 10 - size : 9;
-    const clampedR = Math.max(0, Math.min(maxR, targetRow));
-    const clampedC = Math.max(0, Math.min(maxC, targetCol));
-
-    const candidates: Array<{ r: number; c: number; dist: number }> = [];
-    for (let r = 0; r <= maxR; r++) {
-      for (let c = 0; c <= maxC; c++) {
-        const dist = Math.abs(r - clampedR) + Math.abs(c - clampedC);
-        candidates.push({ r, c, dist });
-      }
-    }
-    candidates.sort((a, b) => a.dist - b.dist);
-
-    for (const cand of candidates) {
-      const cells: number[] = [];
-      let valid = true;
-      for (let i = 0; i < size; i++) {
-        const rr = orientation === 'H' ? cand.r : cand.r + i;
-        const cc = orientation === 'H' ? cand.c + i : cand.c;
-        const idx = rr * 10 + cc;
-        if (occupied.has(idx)) {
-          valid = false;
-          break;
-        }
-        cells.push(idx);
-      }
-      if (valid) return cells;
-    }
-    return null;
-  };
-
-  // Mover o rotar un barco instantáneamente en memoria local (60fps, CERO alertas de error)
-  const moveOrRotateShipLocally = (
-    shipId: string,
-    anchorCellIdx: number,
-    newOrientation?: 'H' | 'V'
-  ) => {
-    if (amIReady) return;
-    const baseFleet = localSetupFleet || syncedMyFleet;
-    const targetShip = baseFleet.find((s) => s.id === shipId);
-    if (!targetShip) return;
-
-    const orient: 'H' | 'V' = newOrientation || targetShip.orientation || setupOrientation || 'H';
-    const row = Math.floor(anchorCellIdx / 10);
-    const col = anchorCellIdx % 10;
-
-    const validCells = findNearestValidCellsForShip(
-      baseFleet,
-      shipId,
-      targetShip.size,
-      row,
-      col,
-      orient
-    );
-    if (!validCells) return;
-
-    setSelectedSetupShipId(shipId);
-    setSetupOrientation(orient);
-    setLocalSetupFleet(
-      baseFleet.map((s) =>
-        s.id === shipId ? { ...s, orientation: orient, cells: validCells } : s
-      )
-    );
-  };
-
-  // Rotar el barco actualmente seleccionado ahí mismo donde está
-  const handleRotateSelectedShipInPlace = (explicitShipId?: string) => {
-    if (amIReady) return;
-    const baseFleet = localSetupFleet || syncedMyFleet;
-    const idToRotate = explicitShipId || selectedSetupShipId;
-    const ship = baseFleet.find((s) => s.id === idToRotate) || baseFleet[0];
-    if (!ship) return;
-
-    const currentOrient =
-      ship.orientation ||
-      (ship.cells.length > 1 && ship.cells[1] - ship.cells[0] === 1 ? 'H' : 'V');
-    const nextOrient: 'H' | 'V' = currentOrient === 'H' ? 'V' : 'H';
-    const anchorCell = ship.cells[0] ?? 0;
-    moveOrRotateShipLocally(ship.id, anchorCell, nextOrient);
-  };
 
   // 1) Enviar invitación de partida en vivo
   const handleSendBattleshipInvite = async () => {
     setVictoryCelebration(null);
-    setBattleshipRadarMode('fleet');
     const freshK = createRandomBattleshipFleet();
     const freshJ = createRandomBattleshipFleet();
     setLocalSetupFleet(currentProfile === 'Karla' ? freshK : freshJ);
@@ -1737,7 +1330,7 @@ export const GamesScreen: React.FC = () => {
           lastShot: null,
           winner: null,
           version: (currBs.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(currBs.updatedAt) || 0) + 1),
         },
       };
     });
@@ -1746,7 +1339,6 @@ export const GamesScreen: React.FC = () => {
   // 2) Aceptar la invitación e ir a la fase de acomodar barcos en 10x10
   const handleAcceptBattleshipInvite = async () => {
     setVictoryCelebration(null);
-    setBattleshipRadarMode('fleet');
     const latestBs = gamesStateRef.current.battleship;
     setLocalSetupFleet(currentProfile === 'Karla' ? latestBs.fleetKarla : latestBs.fleetJavier);
     await updateAndSyncGames((curr) => {
@@ -1765,20 +1357,13 @@ export const GamesScreen: React.FC = () => {
           lastShot: null,
           winner: null,
           version: (currBs.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(currBs.updatedAt) || 0) + 1),
         },
       };
     });
   };
 
-  // 4) Reacomodar mi flota al azar durante el despliegue
-  const handleShuffleMyFleet = () => {
-    if (amIReady) return;
-    const randomFleet = createRandomBattleshipFleet();
-    setLocalSetupFleet(randomFleet);
-  };
-
-  // 5) Confirmar "¡Flota Lista!" o desbloquear para modificar flota y pasar a batalla cuando ambos estén listos
+  // 3) Confirmar "¡Flota Lista!" o desbloquear para modificar flota y pasar a batalla cuando ambos estén listos
   const handleConfirmFleetReady = async (fleetToSave?: BattleshipShip[], readyState = true) => {
     const isK = currentProfile === 'Karla';
     await updateAndSyncGames((curr) => {
@@ -1794,10 +1379,6 @@ export const GamesScreen: React.FC = () => {
       const nextReadyK = isK ? readyState : currBs.readyKarla;
       const nextReadyJ = !isK ? readyState : currBs.readyJavier;
       const bothReady = nextReadyK && nextReadyJ;
-
-      if (bothReady) {
-        setBattleshipRadarMode('attack');
-      }
 
       return {
         ...curr,
@@ -1817,10 +1398,9 @@ export const GamesScreen: React.FC = () => {
     });
   };
 
-  // 6) Reiniciar a nueva sala de preparación 10x10
+  // 4) Reiniciar a nueva sala de preparación 10x10
   const handleResetBattleship = async () => {
     setVictoryCelebration(null);
-    setBattleshipRadarMode('fleet');
     const freshK = createRandomBattleshipFleet();
     const freshJ = createRandomBattleshipFleet();
     setLocalSetupFleet(currentProfile === 'Karla' ? freshK : freshJ);
@@ -1844,16 +1424,16 @@ export const GamesScreen: React.FC = () => {
           lastShot: null,
           winner: null,
           version: (currBs.version || 0) + 1,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(currBs.updatedAt) || 0) + 1),
         },
       };
     });
   };
 
-  // 7) Disparar proyectil animado (bala/torpedo) en cuadrícula 10x10
+  // 5) Disparar proyectil en cuadrícula 10x10 sin retardo muerto
   const handleBattleshipFire = async (cellIdx: number) => {
     const startBs = gamesStateRef.current.battleship;
-    if (startBs.winner || startBs.phase !== 'battle' || firingBullet) return;
+    if (startBs.winner || startBs.phase !== 'battle' || isFiringBattleshipRef.current) return;
 
     if (startBs.turn !== currentProfile) {
       Alert.alert(
@@ -1866,180 +1446,73 @@ export const GamesScreen: React.FC = () => {
     const shooter = currentProfile;
     const isShooterKarla = shooter === 'Karla';
     const currentShots = isShooterKarla ? startBs.shotsByKarla : startBs.shotsByJavier;
-    const targetFleet = isShooterKarla ? startBs.fleetJavier : startBs.fleetKarla;
     const firingMatchId = startBs.matchId;
 
     if (currentShots.includes(cellIdx)) return;
 
-    const hitShip = targetFleet.find((s) => s.cells.includes(cellIdx));
-    const isHit = Boolean(hitShip);
+    isFiringBattleshipRef.current = true;
+    try {
+      await updateAndSyncGames((latestState) => {
+        const latestBs = latestState.battleship;
+        if (latestBs.phase !== 'battle' || latestBs.matchId !== firingMatchId || latestBs.winner) {
+          return latestState;
+        }
 
-    // Lanzar animación visual del proyectil / bala volando hacia la casilla objetivo
-    setFiringBullet({ cellIdx, isHit });
-    bulletProgress.setValue(0);
-    explosionScale.setValue(0);
+        const latestShots = isShooterKarla ? latestBs.shotsByKarla : latestBs.shotsByJavier;
+        const latestTargetFleet = isShooterKarla ? latestBs.fleetJavier : latestBs.fleetKarla;
+        const shotRes = applyBattleshipShot({
+          shooter,
+          cellIdx,
+          currentShots: latestShots,
+          targetFleet: latestTargetFleet,
+        });
+        if (!shotRes.valid) {
+          return latestState;
+        }
 
-    await new Promise<void>((resolve) => {
-      Animated.sequence([
-        Animated.timing(bulletProgress, {
-          toValue: 1,
-          duration: 340,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(explosionScale, {
-          toValue: 1,
-          duration: 220,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ]).start(() => resolve());
-    });
+        const nextWinner: 'Karla' | 'Javier' | null = shotRes.allEnemySunk ? shooter : null;
 
-    setFiringBullet(null);
+        let nextLb = latestState.leaderboard;
+        if (nextWinner) {
+          nextLb = addLeaderboardReward(
+            latestState,
+            nextWinner,
+            UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
+            UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
+            'battleship'
+          );
+        }
 
-    if (isHit) {
-      hitBannerScale.setValue(1.22);
-      Animated.spring(hitBannerScale, {
-        toValue: 1,
-        friction: 4,
-        useNativeDriver: Platform.OS !== 'web',
-      }).start();
+        return {
+          ...latestState,
+          leaderboard: nextLb,
+          battleship: {
+            ...latestBs,
+            matchId: latestBs.matchId || createGameUid('bs'),
+            lastUpdatedBy: shooter,
+            phase: nextWinner ? 'finished' : 'battle',
+            shotsByKarla: isShooterKarla ? shotRes.nextShots : latestBs.shotsByKarla,
+            shotsByJavier: !isShooterKarla ? shotRes.nextShots : latestBs.shotsByJavier,
+            turn: shotRes.nextTurn,
+            lastShot: {
+              shooter,
+              cell: cellIdx,
+              hit: shotRes.isHit,
+              sunkShipName: shotRes.sunkShipName,
+            },
+            winner: nextWinner,
+            winsKarla: nextWinner === 'Karla' ? (latestBs.winsKarla || 0) + 1 : latestBs.winsKarla || 0,
+            winsJavier: nextWinner === 'Javier' ? (latestBs.winsJavier || 0) + 1 : latestBs.winsJavier || 0,
+            version: (latestBs.version || 0) + 1,
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    } finally {
+      isFiringBattleshipRef.current = false;
     }
-
-    await updateAndSyncGames((latestState) => {
-      const latestBs = latestState.battleship;
-      // Si la partida se reinició durante la animación, no aplicar el disparo viejo
-      if (latestBs.phase !== 'battle' || latestBs.matchId !== firingMatchId || latestBs.winner) {
-        return latestState;
-      }
-
-      const latestShots = isShooterKarla ? latestBs.shotsByKarla : latestBs.shotsByJavier;
-      if (latestShots.includes(cellIdx)) {
-        return latestState;
-      }
-
-      const latestTargetFleet = isShooterKarla ? latestBs.fleetJavier : latestBs.fleetKarla;
-      const nextShots = [...latestShots, cellIdx];
-      const latestHitShip = latestTargetFleet.find((s) => s.cells.includes(cellIdx));
-      const justSunk = latestHitShip
-        ? latestHitShip.cells.every((c) => nextShots.includes(c))
-        : false;
-      const allEnemySunk = latestTargetFleet.every((s) =>
-        s.cells.every((c) => nextShots.includes(c))
-      );
-      const nextWinner: 'Karla' | 'Javier' | null = allEnemySunk ? shooter : null;
-
-      const nextTurn: 'Karla' | 'Javier' = isHit
-        ? shooter
-        : shooter === 'Karla'
-        ? 'Javier'
-        : 'Karla';
-
-      let nextLb = latestState.leaderboard;
-      if (nextWinner) {
-        nextLb = addLeaderboardReward(
-          latestState,
-          nextWinner,
-          UNIFIED_GAME_REWARDS.POINTS_PER_WIN,
-          UNIFIED_GAME_REWARDS.TROPHIES_PER_WIN,
-          'battleship'
-        );
-      }
-
-      return {
-        ...latestState,
-        leaderboard: nextLb,
-        battleship: {
-          ...latestBs,
-          matchId: latestBs.matchId || createGameUid('bs'),
-          lastUpdatedBy: shooter,
-          phase: nextWinner ? 'finished' : 'battle',
-          shotsByKarla: isShooterKarla ? nextShots : latestBs.shotsByKarla,
-          shotsByJavier: !isShooterKarla ? nextShots : latestBs.shotsByJavier,
-          turn: nextTurn,
-          lastShot: {
-            shooter,
-            cell: cellIdx,
-            hit: isHit,
-            sunkShipName: justSunk && latestHitShip ? latestHitShip.name : undefined,
-          },
-          winner: nextWinner,
-          winsKarla: nextWinner === 'Karla' ? (latestBs.winsKarla || 0) + 1 : latestBs.winsKarla || 0,
-          winsJavier: nextWinner === 'Javier' ? (latestBs.winsJavier || 0) + 1 : latestBs.winsJavier || 0,
-          version: (latestBs.version || 0) + 1,
-          updatedAt: Date.now(),
-        },
-      };
-    });
   };
 
-  // Renderizador de un segmento conectado de barco (Proa, Cubierta con Torreta, Popa)
-  const renderConnectedShipSegment = (
-    ship: BattleshipShip,
-    cellIdx: number,
-    cellPx: number,
-    isHit: boolean,
-    isSunk: boolean,
-    isSelectedForSetup: boolean
-  ) => {
-    const segIdx = ship.cells.indexOf(cellIdx);
-    const isBow = segIdx === 0;
-    const isStern = segIdx === ship.cells.length - 1;
-    const isHoriz =
-      (ship.orientation ||
-        (ship.cells.length > 1 && ship.cells[1] - ship.cells[0] === 1 ? 'H' : 'V')) === 'H';
-
-    const radius = Math.max(8, Math.floor(cellPx * 0.45));
-    const SHIP_VIBRANT_COLORS: Record<string, string> = {
-      carrier: '#f43f5e',     // Portaaviones (5) - Coral vibrante
-      battleship: '#f59e0b',  // Acorazado (4) - Ámbar dorado
-      cruiser: '#8b5cf6',     // Crucero (3) - Púrpura elegante
-      submarine: '#10b981',   // Submarino (3) - Esmeralda
-      destroyer: '#ec4899',   // Destructor (2) - Rosa intenso
-    };
-    const defaultColor = SHIP_VIBRANT_COLORS[ship.id] || '#0ea5e9';
-    const hullBg = isSunk
-      ? '#ef4444'
-      : isSelectedForSetup
-      ? '#38bdf8'
-      : defaultColor;
-    const hullBorder = isSelectedForSetup ? '#fef08a' : '#ffffff';
-
-    return (
-      <View
-        pointerEvents="none"
-        style={[
-          styles.shipHullSegment,
-          {
-            backgroundColor: hullBg,
-            borderColor: hullBorder,
-            width: isHoriz ? '100%' : '82%',
-            height: isHoriz ? '82%' : '100%',
-            borderTopLeftRadius: isBow ? radius : 0,
-            borderBottomLeftRadius: isHoriz ? (isBow ? radius : 0) : isStern ? radius : 0,
-            borderTopRightRadius: isHoriz ? (isStern ? radius : 0) : isBow ? radius : 0,
-            borderBottomRightRadius: isStern ? radius : 0,
-            borderLeftWidth: isHoriz ? (isBow ? 1.5 : 0) : 1.5,
-            borderRightWidth: isHoriz ? (isStern ? 1.5 : 0) : 1.5,
-            borderTopWidth: isHoriz ? 1.5 : isBow ? 1.5 : 0,
-            borderBottomWidth: isHoriz ? 1.5 : isStern ? 1.5 : 0,
-          },
-        ]}
-      >
-        {/* Detalle interno de cubierta naval (Torreta / Radar / Fuego si fue impactado) */}
-        {isSunk ? (
-          <Ionicons name="skull" size={Math.max(10, cellPx * 0.5)} color="#fca5a5" />
-        ) : isHit ? (
-          <Ionicons name="flame" size={Math.max(11, cellPx * 0.54)} color="#fde047" />
-        ) : isBow || isStern ? (
-          <View style={styles.shipTurretCircle} />
-        ) : (
-          <View style={styles.shipBridgeDeck} />
-        )}
-      </View>
-    );
-  };
-
-  const ALPHABET = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'.split('');
   const lb = gamesState.leaderboard || DEFAULT_GAMES_STATE.leaderboard;
 
   const handleUpdateDrawGuessState = useCallback(
@@ -2144,30 +1617,34 @@ export const GamesScreen: React.FC = () => {
           winsJavier: winsJ,
           scoreKarla: resetScores ? 0 : prevScoreK,
           scoreJavier: resetScores ? 0 : prevScoreJ,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(curr.domino?.updatedAt) || 0) + 1),
           version: currentVersion + 1,
         },
       };
     });
   }, [getDisplayName, updateAndSyncGames]);
 
-  const prevDominoStateRef = useRef<{ phase?: DominoState['phase']; winner?: UserProfile | 'Empate' | null }>({
+  const prevDominoStateRef = useRef<{ phase?: DominoState['phase']; winner?: UserProfile | 'Empate' | null; wasActive: boolean }>({
     phase: gamesState.domino?.phase,
     winner: gamesState.domino?.winner || null,
+    wasActive: false,
   });
 
   useEffect(() => {
     const dom = gamesState.domino;
     const prev = prevDominoStateRef.current;
     if (!dom) return;
+    const isActive = activeGame === 'domino';
 
     if (dom.phase === 'playing' && prev.phase === 'round_over') {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       dom.phase === 'round_over' &&
       dom.winner &&
-      prev.phase !== 'round_over' &&
-      activeGame === 'domino'
+      prev.phase !== 'round_over'
     ) {
       const winnerProfile = dom.winner === 'Empate' ? null : dom.winner;
       triggerVictoryCelebration({
@@ -2186,7 +1663,7 @@ export const GamesScreen: React.FC = () => {
       });
     }
 
-    prevDominoStateRef.current = { phase: dom.phase, winner: dom.winner || null };
+    prevDominoStateRef.current = { phase: dom.phase, winner: dom.winner || null, wasActive: isActive };
   }, [
     gamesState.domino?.phase,
     gamesState.domino?.winner,
@@ -2419,30 +1896,34 @@ export const GamesScreen: React.FC = () => {
           winsJavier: winsJ,
           scoreKarla: resetScores ? 0 : prevScoreK,
           scoreJavier: resetScores ? 0 : prevScoreJ,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), (Number(curr.uno?.updatedAt) || 0) + 1),
           version: currentVersion + 1,
         },
       };
     });
   }, [getDisplayName, updateAndSyncGames]);
 
-  const prevUnoStateRef = useRef<{ phase?: UnoState['phase']; winner?: UserProfile | null }>({
+  const prevUnoStateRef = useRef<{ phase?: UnoState['phase']; winner?: UserProfile | null; wasActive: boolean }>({
     phase: gamesState.uno?.phase,
     winner: gamesState.uno?.winner || null,
+    wasActive: false,
   });
 
   useEffect(() => {
     const un = gamesState.uno;
     const prev = prevUnoStateRef.current;
     if (!un) return;
+    const isActive = activeGame === 'uno';
 
     if (un.phase === 'playing' && prev.phase === 'round_over') {
       setVictoryCelebration(null);
     } else if (
+      hasLoadedGamesRef.current &&
+      isActive &&
+      prev.wasActive &&
       un.phase === 'round_over' &&
       un.winner &&
-      prev.phase !== 'round_over' &&
-      activeGame === 'uno'
+      prev.phase !== 'round_over'
     ) {
       triggerVictoryCelebration({
         winnerName: getDisplayName(un.winner),
@@ -2454,7 +1935,7 @@ export const GamesScreen: React.FC = () => {
       });
     }
 
-    prevUnoStateRef.current = { phase: un.phase, winner: un.winner || null };
+    prevUnoStateRef.current = { phase: un.phase, winner: un.winner || null, wasActive: isActive };
   }, [
     gamesState.uno?.phase,
     gamesState.uno?.winner,
@@ -3277,7 +2758,7 @@ export const GamesScreen: React.FC = () => {
                 void handleNewSudokuGame(sudoku.difficulty);
                 break;
               case 'chess':
-                void handleResetChess();
+                void handleResetChess(true);
                 break;
               case 'battleship':
                 void handleResetBattleship();
@@ -3322,10 +2803,16 @@ export const GamesScreen: React.FC = () => {
 
           return (
             <LinearGradient
-              colors={isDark ? [colors.surface, colors.surfaceAlt] : [colors.primaryLight, colors.surface]}
+              colors={isDark ? ['#231a32', '#141020'] : [colors.primary, colors.primaryDark]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={[styles.lobbyScoreboard, { borderColor: colors.border }]}
+              style={[
+                styles.lobbyScoreboard,
+                {
+                  borderColor: isDark ? `${colors.primary}55` : colors.primary,
+                  shadowColor: colors.primary,
+                },
+              ]}
             >
               <View style={styles.lobbyScoreTopRow}>
                 {/* Karlita */}
@@ -3340,16 +2827,16 @@ export const GamesScreen: React.FC = () => {
                       style={[
                         styles.lobbyAvatarCircle,
                         {
-                          backgroundColor: '#fdf2f8',
-                          borderColor: karlaLeading ? '#ec4899' : '#f472b6',
-                          borderWidth: karlaLeading ? 2.2 : 1.5,
+                          backgroundColor: 'rgba(255,255,255,0.22)',
+                          borderColor: karlaLeading ? '#fde047' : 'rgba(255,255,255,0.7)',
+                          borderWidth: karlaLeading ? 2.4 : 1.5,
                         },
                       ]}
                     >
                       {karlaAvatarUri ? (
                         <Image source={{ uri: karlaAvatarUri }} style={styles.lobbyAvatarImg} />
                       ) : (
-                        <Text style={[styles.lobbyAvatarText, { color: '#be185d' }]}>
+                        <Text style={[styles.lobbyAvatarText, { color: '#ffffff' }]}>
                           {karlaName.charAt(0).toUpperCase()}
                         </Text>
                       )}
@@ -3361,12 +2848,12 @@ export const GamesScreen: React.FC = () => {
                     )}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.lobbyPlayerName, { color: colors.text }]} numberOfLines={1}>
+                    <Text style={[styles.lobbyPlayerName, { color: '#ffffff' }]} numberOfLines={1}>
                       {karlaName}
                     </Text>
                     <View style={styles.lobbyScorePills}>
-                      <Text style={[styles.lobbyPoints, { color: '#be185d' }]}>{lb.pointsKarla} pts</Text>
-                      <Text style={[styles.lobbyStars, { color: colors.textMuted }]}>• {lb.trophiesKarla}★</Text>
+                      <Text style={[styles.lobbyPoints, { color: '#fef08a' }]}>{lb.pointsKarla} pts</Text>
+                      <Text style={[styles.lobbyStars, { color: 'rgba(255,255,255,0.8)' }]}>• {lb.trophiesKarla}★</Text>
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -3383,8 +2870,8 @@ export const GamesScreen: React.FC = () => {
                       <PochitoBear mood="feliz" size="sm" accessory={petMeta.accessory} />
                     </View>
                   </View>
-                  <View style={[styles.lobbyVsPill, { backgroundColor: `${colors.primary}18`, borderColor: `${colors.primary}35` }]}>
-                    <Text style={[styles.lobbyVsPillText, { color: colors.primary }]}>DUELO</Text>
+                  <View style={[styles.lobbyVsPill, { backgroundColor: 'rgba(255,255,255,0.2)', borderColor: 'rgba(255,255,255,0.38)' }]}>
+                    <Text style={[styles.lobbyVsPillText, { color: '#ffffff' }]}>DUELO</Text>
                   </View>
                 </TouchableOpacity>
 
@@ -3400,16 +2887,16 @@ export const GamesScreen: React.FC = () => {
                       style={[
                         styles.lobbyAvatarCircle,
                         {
-                          backgroundColor: '#f0f9ff',
-                          borderColor: javierLeading ? '#0ea5e9' : '#7dd3fc',
-                          borderWidth: javierLeading ? 2.2 : 1.5,
+                          backgroundColor: 'rgba(255,255,255,0.22)',
+                          borderColor: javierLeading ? '#fde047' : 'rgba(255,255,255,0.7)',
+                          borderWidth: javierLeading ? 2.4 : 1.5,
                         },
                       ]}
                     >
                       {javierAvatarUri ? (
                         <Image source={{ uri: javierAvatarUri }} style={styles.lobbyAvatarImg} />
                       ) : (
-                        <Text style={[styles.lobbyAvatarText, { color: '#0369a1' }]}>
+                        <Text style={[styles.lobbyAvatarText, { color: '#ffffff' }]}>
                           {javierName.charAt(0).toUpperCase()}
                         </Text>
                       )}
@@ -3421,28 +2908,28 @@ export const GamesScreen: React.FC = () => {
                     )}
                   </View>
                   <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <Text style={[styles.lobbyPlayerName, { color: colors.text }]} numberOfLines={1}>
+                    <Text style={[styles.lobbyPlayerName, { color: '#ffffff' }]} numberOfLines={1}>
                       {javierName}
                     </Text>
                     <View style={styles.lobbyScorePills}>
-                      <Text style={[styles.lobbyStars, { color: colors.textMuted }]}>{lb.trophiesJavier}★ •</Text>
-                      <Text style={[styles.lobbyPoints, { color: '#0284c7' }]}>{lb.pointsJavier} pts</Text>
+                      <Text style={[styles.lobbyStars, { color: 'rgba(255,255,255,0.8)' }]}>{lb.trophiesJavier}★ •</Text>
+                      <Text style={[styles.lobbyPoints, { color: '#bae6fd' }]}>{lb.pointsJavier} pts</Text>
                     </View>
                   </View>
                 </TouchableOpacity>
               </View>
 
               {/* Barra Visual del Duelo */}
-              <View style={[styles.duelTrack, { backgroundColor: isDark ? '#1e293b' : '#f1f5f9' }]}>
+              <View style={[styles.duelTrack, { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
                 <LinearGradient
-                  colors={['#f472b6', '#ec4899']}
+                  colors={['#f9a8d4', '#f472b6']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={[styles.duelFillLeft, { flex: karlaRatio }]}
                 />
-                <View style={{ width: 2, backgroundColor: isDark ? colors.surface : '#ffffff' }} />
+                <View style={{ width: 2, backgroundColor: '#ffffff' }} />
                 <LinearGradient
-                  colors={['#38bdf8', '#0284c7']}
+                  colors={['#7dd3fc', '#38bdf8']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={[styles.duelFillRight, { flex: javierRatio }]}
@@ -3501,8 +2988,8 @@ export const GamesScreen: React.FC = () => {
             }
 
             const cardGradient: readonly [string, string] = isDark
-              ? [`${color}2E`, colors.surface]
-              : [`${color}1C`, '#ffffff'];
+              ? [`${color}26`, colors.surface]
+              : ['#ffffff', `${color}18`];
 
             return (
               <PressableScale
@@ -3511,10 +2998,10 @@ export const GamesScreen: React.FC = () => {
                 style={[
                   styles.lobbyCardOuter,
                   {
-                    borderColor: isMyTurn ? color : (isDark ? `${color}80` : `${color}66`),
-                    borderWidth: isMyTurn ? 2 : 1.5,
-                    shadowColor: color,
-                    shadowOpacity: isMyTurn ? 0.24 : 0.14,
+                    borderColor: isMyTurn ? color : (isDark ? `${color}55` : `${color}3D`),
+                    borderWidth: isMyTurn ? 1.6 : 1,
+                    shadowColor: isMyTurn ? color : colors.shadow,
+                    shadowOpacity: isMyTurn ? 0.22 : 0.08,
                   },
                 ]}
                 scaleTo={0.96}
@@ -3526,44 +3013,43 @@ export const GamesScreen: React.FC = () => {
                   end={{ x: 1, y: 1 }}
                   style={styles.lobbyCardCompact}
                 >
-                  {/* Ícono SVG ilustrado dentro de halo iluminado */}
-                  <View
-                    style={[
-                      styles.lobbyCardIconCircle,
-                      {
-                        backgroundColor: isDark ? `${color}30` : g.bgTint,
-                        borderColor: `${color}55`,
-                        borderWidth: 1.2,
-                        shadowColor: color,
-                        shadowOffset: { width: 0, height: 2 },
-                        shadowOpacity: 0.18,
-                        shadowRadius: 5,
-                      },
-                    ]}
-                  >
-                    <GameVectorIcon gameId={g.id} size={27} color={color} />
+                  {/* Barra superior de acento en todas las tarjetas */}
+                  <View style={[styles.lobbyCardTopStripe, { backgroundColor: color }]} />
+
+                  {/* Marca de agua decorativa en esquina inferior derecha */}
+                  <View style={styles.lobbyCardWatermark} pointerEvents="none">
+                    <GameVectorIcon
+                      gameId={g.id}
+                      size={58}
+                      color={color}
+                    />
                   </View>
 
-                  {/* Nombre del juego con tipografía editorial */}
-                  <Text
-                    style={[styles.lobbyCardTitle, { color: colors.text }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                  >
-                    {g.label}
-                  </Text>
+                  {/* Fila superior: Ícono ilustrado a la izquierda + Pill de turno a la derecha */}
+                  <View style={styles.lobbyCardTopRow}>
+                    <View
+                      style={[
+                        styles.lobbyCardIconCircle,
+                        {
+                          backgroundColor: isDark ? `${color}2E` : g.bgTint,
+                          borderColor: `${color}45`,
+                          borderWidth: 1.2,
+                        },
+                      ]}
+                    >
+                      <GameVectorIcon
+                        gameId={g.id}
+                        size={24}
+                        color={color}
+                      />
+                    </View>
 
-                  {/* Fila compacta de estadística y badge de turno */}
-                  <View style={styles.lobbyCardFooter}>
-                    <Text style={[styles.lobbyCardMiniStats, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {miniStats}
-                    </Text>
                     <View
                       style={[
                         styles.turnBadgePill,
                         isMyTurn
                           ? { backgroundColor: color, borderColor: color }
-                          : { backgroundColor: `${color}15`, borderColor: `${color}35` },
+                          : { backgroundColor: `${color}16`, borderColor: `${color}38` },
                       ]}
                     >
                       {isMyTurn && (
@@ -3578,6 +3064,33 @@ export const GamesScreen: React.FC = () => {
                       >
                         {isMyTurn ? '¡Tu turno!' : status.text}
                       </Text>
+                    </View>
+                  </View>
+
+                  {/* Bloque inferior alineado a la izquierda: Título editorial + Estadística */}
+                  <View style={styles.lobbyCardFooter}>
+                    <Text
+                      style={[styles.lobbyCardTitle, { color: colors.text }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {g.label}
+                    </Text>
+                    <View style={styles.lobbyCardStatsRow}>
+                      <Text
+                        style={[
+                          styles.lobbyCardMiniStats,
+                          { color: colors.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {miniStats}
+                      </Text>
+                      <Ionicons
+                        name="arrow-forward"
+                        size={12}
+                        color={isMyTurn ? 'rgba(255,255,255,0.9)' : color}
+                      />
                     </View>
                   </View>
                 </LinearGradient>
@@ -3627,173 +3140,282 @@ export const GamesScreen: React.FC = () => {
               <Pressable
                 style={[
                   styles.launchModalCard,
-                  { backgroundColor: colors.surface, borderColor: `${gameInfo.iconColor}40` },
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: `${gameInfo.iconColor}45`,
+                  },
                 ]}
                 onPress={(e: any) => e?.stopPropagation?.()}
               >
-                {/* Tirador sutil superior del Bottom Sheet */}
-                <View style={[styles.sheetHandle, { backgroundColor: isDark ? '#334155' : '#cbd5e1' }]} />
-
-                {/* Ícono Grande Ilustrado con Degradado Temático */}
-                <View style={styles.launchModalIconWrap}>
-                  <LinearGradient
-                    colors={[gameInfo.iconColor, `${gameInfo.iconColor}cc`]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.launchModalIconBox}
-                  >
-                    <GameVectorIcon gameId={gameInfo.id} size={38} color="#ffffff" />
-                  </LinearGradient>
-                </View>
-
-                <Text style={[styles.launchModalTitle, { color: colors.text }]}>
-                  {gameInfo.label}
-                </Text>
-                <Text style={[styles.launchModalSubtitle, { color: colors.textSecondary }]}>
-                  {gameInfo.description}
-                </Text>
-
-                {/* Resumen del Marcador de la Pareja en este Juego con Fotos Reales */}
-                {(() => {
-                  const bdKey = pendingGameToLaunch as keyof GameScoreBreakdown;
-                  const item = gamesState.leaderboard?.breakdown?.[bdKey];
-                  const winsK = item?.winsKarla ?? 0;
-                  const winsJ = item?.winsJavier ?? 0;
-                  const ptsK = item?.pointsKarla ?? 0;
-                  const ptsJ = item?.pointsJavier ?? 0;
-                  const karlaAvatarUri = getAvatarUri('Karla');
-                  const javierAvatarUri = getAvatarUri('Javier');
-                  const karlaName = getDisplayName('Karla');
-                  const javierName = getDisplayName('Javier');
-                  const totalWins = winsK + winsJ;
-                  const karlaWinRatio = totalWins > 0 ? Math.max(12, Math.min(88, Math.round((winsK / totalWins) * 100))) : 50;
-
-                  return (
-                    <LinearGradient
-                      colors={isDark ? [colors.surfaceAlt, colors.surface] : [colors.primaryLight, '#f8fafc']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={[styles.launchModalScoreBox, { borderColor: colors.border }]}
-                    >
-                      <View style={styles.launchModalScoreTopRow}>
-                        <View style={styles.launchModalPlayerScore}>
-                          <View style={[styles.launchMiniAvatar, { backgroundColor: '#fdf2f8', borderColor: '#f472b6' }]}>
-                            {karlaAvatarUri ? (
-                              <Image source={{ uri: karlaAvatarUri }} style={styles.launchMiniAvatarImg} />
-                            ) : (
-                              <Text style={[styles.launchMiniAvatarText, { color: '#be185d' }]}>
-                                {karlaName.charAt(0).toUpperCase()}
-                              </Text>
-                            )}
-                          </View>
-                          <Text style={[styles.launchModalPlayerName, { color: colors.text }]} numberOfLines={1}>
-                            {karlaName}
-                          </Text>
-                          <Text style={[styles.launchModalPlayerWins, { color: colors.textSecondary }]}>
-                            {winsK === 1 ? '1 victoria' : `${winsK} victorias`}
-                          </Text>
-                          <Text style={styles.launchModalPlayerPts}>{ptsK} pts</Text>
-                        </View>
-
-                        <View style={styles.launchModalVsDivider}>
-                          <View style={[styles.launchModalVsCircle, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>
-                            <Text style={[styles.launchModalVsText, { color: colors.primary }]}>VS</Text>
-                          </View>
-                          <Ionicons name="trophy" size={13} color="#f59e0b" style={{ marginTop: 3 }} />
-                        </View>
-
-                        <View style={[styles.launchModalPlayerScore, { alignItems: 'flex-end' }]}>
-                          <View style={[styles.launchMiniAvatar, { backgroundColor: '#f0f9ff', borderColor: '#38bdf8' }]}>
-                            {javierAvatarUri ? (
-                              <Image source={{ uri: javierAvatarUri }} style={styles.launchMiniAvatarImg} />
-                            ) : (
-                              <Text style={[styles.launchMiniAvatarText, { color: '#0369a1' }]}>
-                                {javierName.charAt(0).toUpperCase()}
-                              </Text>
-                            )}
-                          </View>
-                          <Text style={[styles.launchModalPlayerName, { color: colors.text }]} numberOfLines={1}>
-                            {javierName}
-                          </Text>
-                          <Text style={[styles.launchModalPlayerWins, { color: colors.textSecondary }]}>
-                            {winsJ === 1 ? '1 victoria' : `${winsJ} victorias`}
-                          </Text>
-                          <Text style={styles.launchModalPlayerPts}>{ptsJ} pts</Text>
-                        </View>
-                      </View>
-
-                      <View style={[styles.duelTrack, { backgroundColor: isDark ? '#1e293b' : '#e2e8f0', marginTop: 8 }]}>
-                        <View style={[styles.duelFillLeft, { flex: karlaWinRatio, backgroundColor: '#ec4899' }]} />
-                        <View style={{ width: 2, backgroundColor: colors.surface }} />
-                        <View style={[styles.duelFillRight, { flex: 100 - karlaWinRatio, backgroundColor: '#0ea5e9' }]} />
-                      </View>
-                    </LinearGradient>
-                  );
-                })()}
-
-                {/* Badge con Frase de Estado Natural */}
-                <View
-                  style={[
-                    styles.launchModalStatusPill,
-                    {
-                      backgroundColor: status.isMyTurn ? `${gameInfo.iconColor}18` : colors.surfaceAlt,
-                      borderColor: status.isMyTurn ? gameInfo.iconColor : colors.border,
-                    },
-                  ]}
+                {/* Hero Banner Superior con Color Temático del Juego */}
+                <LinearGradient
+                  colors={[gameInfo.iconColor, `${gameInfo.iconColor}D8`]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.launchHeroBanner}
                 >
-                  <Ionicons
-                    name={status.isMyTurn ? 'sparkles' : 'time-outline'}
-                    size={13}
-                    color={status.isMyTurn ? gameInfo.iconColor : colors.textMuted}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text
-                    style={[
-                      styles.launchModalStatusText,
-                      { color: status.isMyTurn ? gameInfo.iconColor : colors.textSecondary },
-                    ]}
-                  >
-                    {naturalStatus}
-                  </Text>
-                </View>
+                  {/* Tirador sutil translúcido */}
+                  <View style={[styles.sheetHandle, { backgroundColor: 'rgba(255,255,255,0.45)', marginBottom: 10 }]} />
 
-                {/* Botón Principal Iniciar Partida + Cancelar Sutil */}
-                <View style={styles.launchActionsRow}>
-                  <GameButton
-                    label="Iniciar Partida"
-                    icon="play"
-                    variant="primary"
-                    onPress={() => {
-                      const toLaunch = pendingGameToLaunch;
-                      setPendingGameToLaunch(null);
-                      if (toLaunch === 'drawguess') {
-                        const dg = gamesState.drawGuess;
-                        if (!dg || !dg.phase || dg.phase === 'idle' || dg.phase === 'game_over') {
-                          void handleResetDrawGuess();
-                        }
-                      } else if (toLaunch === 'domino') {
-                        const dom = gamesState.domino;
-                        if (!dom || !dom.phase || dom.phase === 'idle' || dom.phase === 'round_over') {
-                          void handleResetDomino();
-                        }
-                      } else if (toLaunch === 'uno') {
-                        const un = gamesState.uno;
-                        if (!un || !un.phase || un.phase === 'idle' || un.phase === 'round_over') {
-                          void handleResetUno();
-                        }
-                      }
-                      setActiveGame(toLaunch);
-                    }}
-                  />
+                  {/* Botón cerrar en esquina superior derecha */}
                   <TouchableOpacity
-                    style={styles.launchCancelBtn}
                     onPress={() => setPendingGameToLaunch(null)}
-                    activeOpacity={0.7}
+                    style={styles.launchHeroCloseBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Cerrar"
                   >
-                    <Text style={[styles.launchCancelText, { color: colors.textSecondary }]}>
-                      Cancelar
-                    </Text>
+                    <Ionicons name="close" size={18} color="#ffffff" />
                   </TouchableOpacity>
+
+                  {/* Marca de agua gigante del ícono del juego */}
+                  <View style={styles.launchHeroWatermark} pointerEvents="none">
+                    <GameVectorIcon gameId={gameInfo.id} size={112} color="#ffffff" />
+                  </View>
+
+                  <View style={styles.launchHeroHeaderRow}>
+                    <View style={styles.launchHeroIconPill}>
+                      <GameVectorIcon gameId={gameInfo.id} size={34} color="#ffffff" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.launchHeroStatusChip}>
+                        <Ionicons
+                          name={status.isMyTurn ? 'sparkles' : 'time-outline'}
+                          size={11}
+                          color="#ffffff"
+                        />
+                        <Text style={styles.launchHeroStatusText} numberOfLines={1}>
+                          {naturalStatus}
+                        </Text>
+                      </View>
+                      <Text style={styles.launchHeroTitle} numberOfLines={1}>
+                        {gameInfo.label}
+                      </Text>
+                      <Text style={styles.launchHeroSubtitle} numberOfLines={2}>
+                        {gameInfo.description}
+                      </Text>
+                    </View>
+                  </View>
+                </LinearGradient>
+
+                {/* Cuerpo del Sheet: Historial Cara a Cara + Botones */}
+                <View style={styles.launchModalBody}>
+                  {(() => {
+                    const bdKey = pendingGameToLaunch as keyof GameScoreBreakdown;
+                    const item = gamesState.leaderboard?.breakdown?.[bdKey];
+                    const winsK = item?.winsKarla ?? 0;
+                    const winsJ = item?.winsJavier ?? 0;
+                    const ptsK = item?.pointsKarla ?? 0;
+                    const ptsJ = item?.pointsJavier ?? 0;
+                    const karlaAvatarUri = getAvatarUri('Karla');
+                    const javierAvatarUri = getAvatarUri('Javier');
+                    const karlaName = getDisplayName('Karla');
+                    const javierName = getDisplayName('Javier');
+                    const karlaWinsLead = winsK > winsJ;
+                    const javierWinsLead = winsJ > winsK;
+                    const totalWins = winsK + winsJ;
+                    const karlaWinRatio = totalWins > 0 ? Math.max(12, Math.min(88, Math.round((winsK / totalWins) * 100))) : 50;
+
+                    return (
+                      <View
+                        style={[
+                          styles.launchModalScoreBox,
+                          {
+                            backgroundColor: colors.surfaceAlt,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.launchModalScoreTopRow}>
+                          <View style={styles.launchModalPlayerScore}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <View style={{ position: 'relative' }}>
+                                <View
+                                  style={[
+                                    styles.launchMiniAvatar,
+                                    {
+                                      backgroundColor: '#fdf2f8',
+                                      borderColor: karlaWinsLead ? '#f59e0b' : '#f472b6',
+                                      borderWidth: karlaWinsLead ? 2 : 1.5,
+                                    },
+                                  ]}
+                                >
+                                  {karlaAvatarUri ? (
+                                    <Image source={{ uri: karlaAvatarUri }} style={styles.launchMiniAvatarImg} />
+                                  ) : (
+                                    <Text style={[styles.launchMiniAvatarText, { color: '#be185d' }]}>
+                                      {karlaName.charAt(0).toUpperCase()}
+                                    </Text>
+                                  )}
+                                </View>
+                                {karlaWinsLead && (
+                                  <Text style={styles.launchMiniCrown}>👑</Text>
+                                )}
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={[styles.launchModalPlayerName, { color: colors.text }]} numberOfLines={1}>
+                                  {karlaName}
+                                </Text>
+                                <Text style={[styles.launchModalPlayerPts, { color: '#ec4899' }]}>
+                                  {ptsK} pts
+                                </Text>
+                              </View>
+                            </View>
+                            <Text style={[styles.launchBigWins, { color: colors.text }]}>
+                              {winsK}{' '}
+                              <Text style={[styles.launchModalPlayerWins, { color: colors.textMuted }]}>
+                                {winsK === 1 ? 'victoria' : 'victorias'}
+                              </Text>
+                            </Text>
+                          </View>
+
+                          <View style={styles.launchModalVsDivider}>
+                            <View style={[styles.launchModalVsCircle, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>
+                              <Text style={[styles.launchModalVsText, { color: gameInfo.iconColor }]}>VS</Text>
+                            </View>
+                            <Ionicons name="trophy" size={14} color="#f59e0b" style={{ marginTop: 4 }} />
+                          </View>
+
+                          <View style={[styles.launchModalPlayerScore, { alignItems: 'flex-end' }]}>
+                            <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
+                              <View style={{ position: 'relative' }}>
+                                <View
+                                  style={[
+                                    styles.launchMiniAvatar,
+                                    {
+                                      backgroundColor: '#f0f9ff',
+                                      borderColor: javierWinsLead ? '#f59e0b' : '#38bdf8',
+                                      borderWidth: javierWinsLead ? 2 : 1.5,
+                                    },
+                                  ]}
+                                >
+                                  {javierAvatarUri ? (
+                                    <Image source={{ uri: javierAvatarUri }} style={styles.launchMiniAvatarImg} />
+                                  ) : (
+                                    <Text style={[styles.launchMiniAvatarText, { color: '#0369a1' }]}>
+                                      {javierName.charAt(0).toUpperCase()}
+                                    </Text>
+                                  )}
+                                </View>
+                                {javierWinsLead && (
+                                  <Text style={styles.launchMiniCrown}>👑</Text>
+                                )}
+                              </View>
+                              <View style={{ flex: 1, alignItems: 'flex-end' }}>
+                                <Text style={[styles.launchModalPlayerName, { color: colors.text }]} numberOfLines={1}>
+                                  {javierName}
+                                </Text>
+                                <Text style={[styles.launchModalPlayerPts, { color: '#0284c7' }]}>
+                                  {ptsJ} pts
+                                </Text>
+                              </View>
+                            </View>
+                            <Text style={[styles.launchBigWins, { color: colors.text }]}>
+                              {winsJ}{' '}
+                              <Text style={[styles.launchModalPlayerWins, { color: colors.textMuted }]}>
+                                {winsJ === 1 ? 'victoria' : 'victorias'}
+                              </Text>
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={[styles.duelTrack, { backgroundColor: isDark ? '#1e293b' : '#e2e8f0', marginTop: 10 }]}>
+                          <LinearGradient
+                            colors={['#f472b6', '#ec4899']}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={[styles.duelFillLeft, { flex: karlaWinRatio }]}
+                          />
+                          <View style={{ width: 2, backgroundColor: colors.surface }} />
+                          <LinearGradient
+                            colors={['#38bdf8', '#0284c7']}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 0 }}
+                            style={[styles.duelFillRight, { flex: 100 - karlaWinRatio }]}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })()}
+
+                  {/* Botón Principal Temático + Cancelar Pill */}
+                  <View style={styles.launchActionsRow}>
+                    <PressableScale
+                      onPress={async () => {
+                        const toLaunch = pendingGameToLaunch;
+                        setPendingGameToLaunch(null);
+                        setVictoryCelebration(null);
+                        if (!toLaunch) return;
+
+                        if (toLaunch === 'tictactoe') {
+                          if (gamesState.ticTacToe?.winner) {
+                            await handleNewTicTacToeRound();
+                          }
+                        } else if (toLaunch === 'sudoku') {
+                          if (sudoku.completed) {
+                            await handleNewSudokuGame(sudoku.difficulty);
+                          }
+                        } else if (toLaunch === 'chess') {
+                          if (gamesState.chess?.winner) {
+                            handleResetChess(true);
+                          }
+                        } else if (toLaunch === 'hangman') {
+                          if (gamesState.hangman?.status && gamesState.hangman.status !== 'playing') {
+                            await handleRandomHangmanWord();
+                          }
+                        } else if (toLaunch === 'battleship') {
+                          const bState = gamesState.battleship;
+                          if (bState?.winner || bState?.phase === 'finished') {
+                            await handleResetBattleship();
+                          }
+                        } else if (toLaunch === 'drawguess') {
+                          const dg = gamesState.drawGuess;
+                          if (!dg || !dg.phase || dg.phase === 'idle' || dg.phase === 'game_over') {
+                            await handleResetDrawGuess();
+                          }
+                        } else if (toLaunch === 'domino') {
+                          const dom = gamesState.domino;
+                          if (!dom || !dom.phase || dom.phase === 'idle' || dom.phase === 'round_over') {
+                            await handleResetDomino();
+                          }
+                        } else if (toLaunch === 'uno') {
+                          const un = gamesState.uno;
+                          if (!un || !un.phase || un.phase === 'idle' || un.phase === 'round_over') {
+                            await handleResetUno();
+                          }
+                        }
+                        setActiveGame(toLaunch);
+                      }}
+                      haptic
+                      scaleTo={0.97}
+                      style={[styles.launchPlayBtnWrap, { shadowColor: gameInfo.iconColor }]}
+                      accessibilityLabel={`Iniciar partida de ${gameInfo.label}`}
+                    >
+                      <LinearGradient
+                        colors={[gameInfo.iconColor, `${gameInfo.iconColor}DD`]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.launchPlayBtn}
+                      >
+                        <Ionicons name="play" size={18} color="#ffffff" />
+                        <Text style={styles.launchPlayBtnText}>
+                          {status.isMyTurn ? 'Jugar mi Turno' : 'Iniciar Partida'}
+                        </Text>
+                      </LinearGradient>
+                    </PressableScale>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.launchCancelBtn,
+                        { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                      ]}
+                      onPress={() => setPendingGameToLaunch(null)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.launchCancelText, { color: colors.textSecondary }]}>
+                        Cancelar
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </Pressable>
             );
@@ -3837,6 +3459,8 @@ export const GamesScreen: React.FC = () => {
               onReset={() => handleResetCurrentGame()}
               onPressScore={(p) => handleOpenScoreBreakdown(p || 'all')}
               primaryColor={primaryColor}
+              partnerOnline={partnerPresence.online}
+              partnerInSameGame={partnerPresence.online && partnerPresence.activeGame === activeGame}
             />
           )}
 
@@ -3962,11 +3586,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flex: 1,
     backgroundColor: c.background,
   },
-  lobbyScrollContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 110,
-    gap: 16,
-  },
   lobbyZeroScrollContainer: {
     flex: 1,
     paddingHorizontal: 14,
@@ -3974,26 +3593,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     paddingBottom: 10,
     gap: 6,
   },
-  lobbyScrollArea: {
-    flex: 1,
-  },
-  lobbyScrollContentArea: {
-    paddingTop: 2,
-    paddingBottom: 8,
-    gap: 6,
-  },
-  lobbyGridRowDynamic: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-  },
   lobbyGamesGridArea: {
     flex: 1,
     justifyContent: 'space-between',
-    gap: 6,
-  },
-  lobbyGridRowsContainer: {
-    flex: 1,
     gap: 6,
   },
   lobbyGridRow: {
@@ -4003,52 +3605,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   lobbyCol: {
     flex: 1,
-  },
-  lobbyColFull: {
-    flex: 1,
-  },
-  lobbyBannerRow: {
-    width: '100%',
-  },
-  lobbyBannerCard: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 16,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    paddingRight: 40, // Margen derecho generoso para no ser tapado por herramientas o engranes flotantes
-    borderWidth: 1.5,
-    gap: 10,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
-    marginBottom: 4,
-  },
-  lobbyBannerIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  lobbyBannerInfo: {
-    flex: 1,
-    gap: 2,
-  },
-  lobbyBannerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  lobbyBannerTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
-  },
-  lobbyBannerDesc: {
-    fontSize: 11.5,
   },
   lobbyCardMiniStats: {
     fontSize: 10,
@@ -4066,38 +3622,68 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   lobbyCardOuter: {
     flex: 1,
     width: '100%',
-    borderRadius: 18,
-    shadowOffset: { width: 0, height: 3 },
-    shadowRadius: 8,
-    elevation: 2,
+    borderRadius: 22,
+    shadowOffset: { width: 0, height: 6 },
+    shadowRadius: 12,
+    elevation: 4,
   },
   lobbyCardCompact: {
     flex: 1,
     width: '100%' as const,
-    borderRadius: 16,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
-    alignItems: 'center' as const,
+    borderRadius: 21,
+    paddingTop: 10,
+    paddingBottom: 9,
+    paddingHorizontal: 11,
     justifyContent: 'space-between' as const,
     overflow: 'hidden' as const,
+    position: 'relative' as const,
+  },
+  lobbyCardTopStripe: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3.5,
+    opacity: 0.85,
+  },
+  lobbyCardWatermark: {
+    position: 'absolute',
+    right: -10,
+    bottom: -10,
+    opacity: 0.08,
+    transform: [{ rotate: '-12deg' }],
+  },
+  lobbyCardTopRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
   },
   lobbyCardIconCircle: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
   lobbyCardTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
     fontFamily: SERIF_FONT,
-    textAlign: 'center',
+    textAlign: 'left',
   },
   lobbyCardFooter: {
     width: '100%',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  lobbyCardStatsRow: {
+    width: '100%',
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    justifyContent: 'space-between',
+    gap: 4,
   },
   lobbyCardDesc: {
     fontSize: 10,
@@ -4134,58 +3720,106 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   launchModalCard: {
     width: '100%',
     maxWidth: 520,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'ios' ? 34 : 22,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderBottomWidth: 0,
-    alignItems: 'center',
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.24,
+    shadowRadius: 22,
+    elevation: 16,
   },
-  launchModalIconWrap: {
-    marginBottom: 12,
-    borderRadius: 22,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
+  launchHeroBanner: {
+    width: '100%' as const,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 20,
+    position: 'relative' as const,
+    overflow: 'hidden' as const,
   },
-  launchModalIconBox: {
-    width: 72,
-    height: 72,
-    borderRadius: 22,
+  launchHeroCloseBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 16,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
+    zIndex: 5,
   },
-  launchModalTitle: {
+  launchHeroWatermark: {
+    position: 'absolute',
+    right: -18,
+    bottom: -24,
+    opacity: 0.14,
+    transform: [{ rotate: '-14deg' }],
+  },
+  launchHeroHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingRight: 28,
+  },
+  launchHeroIconPill: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  launchHeroStatusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.34)',
+    marginBottom: 5,
+  },
+  launchHeroStatusText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+  launchHeroTitle: {
     fontSize: 24,
-    fontWeight: '700',
+    fontWeight: '800',
     fontFamily: SERIF_FONT,
-    marginBottom: 4,
-    textAlign: 'center',
+    color: '#ffffff',
+    lineHeight: 28,
   },
-  launchModalSubtitle: {
-    fontSize: 12.5,
-    textAlign: 'center',
-    marginBottom: 12,
+  launchHeroSubtitle: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.88)',
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  launchModalBody: {
+    width: '100%',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 20,
+    gap: 14,
   },
   launchModalScoreBox: {
     width: '100%' as const,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
+    paddingVertical: 12,
   },
   launchModalScoreTopRow: {
     flexDirection: 'row',
@@ -4195,39 +3829,47 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   launchModalPlayerScore: {
     flex: 1,
-    gap: 1,
+    gap: 6,
   },
   launchMiniAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 3,
     overflow: 'hidden',
+  },
+  launchMiniCrown: {
+    position: 'absolute',
+    top: -8,
+    right: -4,
+    fontSize: 11,
   },
   launchMiniAvatarImg: {
     width: '100%',
     height: '100%',
   },
   launchMiniAvatarText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '900',
   },
   launchModalPlayerName: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '800',
+  },
+  launchBigWins: {
+    fontSize: 20,
+    fontWeight: '900',
+    fontFamily: SERIF_FONT,
   },
   launchModalPlayerWins: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#64748b',
+    fontSize: 11,
+    fontWeight: '600',
   },
   launchModalPlayerPts: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '800',
-    color: '#059669',
   },
   launchModalVsDivider: {
     alignItems: 'center',
@@ -4235,39 +3877,48 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 8,
   },
   launchModalVsCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#f1f5f9',
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
   launchModalVsText: {
-    fontSize: 9,
+    fontSize: 9.5,
     fontWeight: '900',
-    color: '#64748b',
-  },
-  launchModalStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 12,
-    borderWidth: 1,
-    marginBottom: 16,
-  },
-  launchModalStatusText: {
-    fontSize: 11.5,
-    fontWeight: '700',
   },
   launchActionsRow: {
     width: '100%',
-    gap: 6,
+    gap: 8,
+  },
+  launchPlayBtnWrap: {
+    width: '100%',
+    borderRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.32,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  launchPlayBtn: {
+    width: '100%' as const,
+    height: 52,
+    borderRadius: 18,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: 8,
+  },
+  launchPlayBtnText: {
+    color: '#ffffff',
+    fontSize: 15.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
   launchCancelBtn: {
     width: '100%',
-    paddingVertical: 10,
+    height: 44,
+    borderRadius: 16,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4392,258 +4043,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   duelFillRight: {
     height: '100%' as const,
   },
-  lobbyVsBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginHorizontal: 8,
-  },
-  lobbyVsText: {
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  unifiedTurnPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    marginBottom: 8,
-    alignSelf: 'center',
-  },
-  unifiedTurnPillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  lobbySection: {
-    gap: 10,
-  },
-  lobbySectionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
-    letterSpacing: 0.2,
-  },
-  continueCard: {
-    width: 170,
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1.5,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 1,
-  },
-  continueCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  continueIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  continueGameName: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  continueGameSub: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-  turnBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  turnDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  turnBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  gamesGridTwoCol: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  gameGridCard: {
-    width: '48%',
-    minHeight: 164,
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
-    justifyContent: 'space-between',
-  },
-  gameGridIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  gameGridCardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  gameGridCardSub: {
-    fontSize: 11,
-  },
   gameFullScreenContainer: {
     flex: 1,
-  },
-  gameMinimalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-  backBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  gameMinimalTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
-  },
-  gameMinimalTurn: {
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  resetGameBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gameActiveArenaWrapper: {
-    flex: 1,
-    padding: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  fixedViewport: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    paddingBottom: 8,
-    justifyContent: 'space-between',
-  },
-  globalScoreCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: c.surface,
-    borderRadius: 16,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderWidth: 1.5,
-    marginBottom: 6,
-  },
-  playerScoreInline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  playerBadgeCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playerBadgeLetter: {
-    fontSize: 13,
-    fontWeight: '900',
-    fontFamily: SERIF_FONT,
-  },
-  playerName: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: c.text,
-  },
-  pointsValue: {
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  vsBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: c.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginHorizontal: 6,
-  },
-  vsBadgeText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: c.textSecondary,
-  },
-  gamesSelectorGrid: {
-    flexDirection: 'row',
-    gap: 4,
-    marginBottom: 6,
-  },
-  gameTabCard: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    backgroundColor: c.surface,
-    borderRadius: 12,
-    paddingVertical: 7,
-    paddingHorizontal: 3,
-    borderWidth: 1,
-    borderColor: '#e9ecef',
-  },
-  gameTabTitle: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: c.text,
   },
   arenaCard: {
     flex: 1,
@@ -4653,73 +4054,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     borderWidth: 1,
     borderColor: c.border,
     justifyContent: 'space-between',
-  },
-  arenaCardFull: {
-    padding: 18,
-    borderRadius: 24,
-  },
-  arenaHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  arenaTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: c.text,
-    fontFamily: SERIF_FONT,
-  },
-  arenaSubtitle: {
-    fontSize: 11,
-    color: c.textSecondary,
-  },
-  fullScreenToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  fullScreenToggleText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  gameBodyCentered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'space-evenly',
-  },
-  statusBanner: {
-    width: '100%',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  statusBannerText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  tttBoard: {
-    borderRadius: 18,
-    padding: 8,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignContent: 'space-between',
-  },
-  tttCell: {
-    width: '31.5%',
-    height: '31.5%',
-    backgroundColor: c.surface,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tttPiece: {
-    fontWeight: '900',
   },
   primaryGameBtn: {
     flexDirection: 'row',
@@ -4734,442 +4068,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: c.primaryOn,
-  },
-  secondaryGameBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    backgroundColor: c.surface,
-  },
-  secondaryGameBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  // Sudoku
-  sudokuTopControls: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  diffPillsRow: {
-    flexDirection: 'row',
-    gap: 5,
-  },
-  diffChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: c.border,
-    backgroundColor: c.surfaceAlt,
-  },
-  diffChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: c.textSecondary,
-  },
-  sudokuToolsMiniRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  miniToolBtn: {
-    width: 30,
-    height: 28,
-    borderRadius: 8,
-    backgroundColor: c.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sudokuNumKey: {
-    flex: 1,
-    height: 42,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sudokuNumKeyText: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  sudokuGridContainer: {
-    borderWidth: 2,
-    borderColor: '#0f172a',
-    borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: c.surface,
-  },
-  sudokuRow: {
-    flexDirection: 'row',
-  },
-  sudokuCell: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sudokuValText: {
-    fontSize: 14,
-  },
-  sudokuNotesText: {
-    fontSize: 7,
-    color: c.textSecondary,
-    textAlign: 'center',
-  },
-  sudokuKeypadRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    width: '100%',
-    gap: 4,
-  },
-  sudokuKeyBtn: {
-    flex: 1,
-    paddingVertical: 5,
-    borderRadius: 10,
-    borderWidth: 1,
-    backgroundColor: c.surfaceAlt,
-    alignItems: 'center',
-  },
-  sudokuKeyDigit: {
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  sudokuKeyLeft: {
-    fontSize: 8,
-    color: c.textMuted,
-    fontWeight: '700',
-  },
-  // Ajedrez
-  chessTopStatusRow: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  chessTurnLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  checkWarningBadge: {
-    backgroundColor: '#e11d48',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  checkWarningText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: c.primaryOn,
-  },
-  advantageTag: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#059669',
-    backgroundColor: '#d1fae5',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  chessBoardOuter: {
-    borderWidth: 2,
-    borderColor: '#1e293b',
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  chessRow: {
-    flexDirection: 'row',
-  },
-  chessSquare: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  chessGlyph: {
-    lineHeight: 28,
-  },
-  chessMoveIndicator: {
-    position: 'absolute',
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(16, 185, 129, 0.75)',
-  },
-  chessCaptureIndicator: {
-    width: '86%',
-    height: '86%',
-    borderRadius: 6,
-    backgroundColor: 'transparent',
-    borderWidth: 2.5,
-    borderColor: '#e11d48',
-  },
-  chessControlsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    width: '100%',
-  },
-  // Ahorcado
-  hangmanStageCompact: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: c.surfaceAlt,
-    borderRadius: 14,
-    padding: 8,
-    width: '100%',
-    gap: 10,
-  },
-  gallowsBoxCompact: {
-    width: 72,
-    height: 78,
-    position: 'relative',
-  },
-  gallowsBase: {
-    position: 'absolute',
-    bottom: 4,
-    left: 6,
-    width: 52,
-    height: 3,
-    backgroundColor: '#334155',
-  },
-  gallowsPole: {
-    position: 'absolute',
-    bottom: 4,
-    left: 16,
-    width: 3,
-    height: 68,
-    backgroundColor: '#334155',
-  },
-  gallowsTop: {
-    position: 'absolute',
-    top: 6,
-    left: 16,
-    width: 34,
-    height: 3,
-    backgroundColor: '#334155',
-  },
-  gallowsRope: {
-    position: 'absolute',
-    top: 6,
-    left: 47,
-    width: 2,
-    height: 11,
-    backgroundColor: '#94a3b8',
-  },
-  hmHead: {
-    position: 'absolute',
-    top: 17,
-    left: 40,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 2.5,
-  },
-  hmBody: {
-    position: 'absolute',
-    top: 33,
-    left: 47,
-    width: 2.5,
-    height: 20,
-  },
-  hmArmLeft: {
-    position: 'absolute',
-    top: 36,
-    left: 39,
-    width: 10,
-    height: 2.5,
-    transform: [{ rotate: '-30deg' }],
-  },
-  hmArmRight: {
-    position: 'absolute',
-    top: 36,
-    left: 47,
-    width: 10,
-    height: 2.5,
-    transform: [{ rotate: '30deg' }],
-  },
-  hmLegLeft: {
-    position: 'absolute',
-    top: 52,
-    left: 40,
-    width: 10,
-    height: 2.5,
-    transform: [{ rotate: '-45deg' }],
-  },
-  hmLegRight: {
-    position: 'absolute',
-    top: 52,
-    left: 46,
-    width: 10,
-    height: 2.5,
-    transform: [{ rotate: '45deg' }],
-  },
-  hangmanInfoRight: {
-    flex: 1,
-    gap: 2,
-  },
-  livesIndicatorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  livesCountText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#e11d48',
-  },
-  hangmanHintBox: {
-    fontSize: 11,
-    color: c.textSecondary,
-    fontStyle: 'italic',
-    lineHeight: 15,
-  },
-  wordSlotsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 5,
-  },
-  wordSlotBox: {
-    width: 26,
-    height: 30,
-    borderBottomWidth: 2.5,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wordSlotChar: {
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  azKeyboard: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  azKey: {
-    width: 29,
-    height: 29,
-    borderRadius: 7,
-    backgroundColor: c.surfaceAlt,
-    borderWidth: 1,
-    borderColor: c.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  azKeyText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: c.text,
-  },
-  fullScreenModalContainer: {
-    flex: 1,
-    backgroundColor: '#faf9f9',
-  },
-  fullScreenTopBar: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-  },
-  // Celebración Grande y Alegre
-  victoryOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.78)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  victoryCard: {
-    width: '100%',
-    maxWidth: 380,
-    backgroundColor: c.surface,
-    borderRadius: 32,
-    padding: 26,
-    alignItems: 'center',
-    borderWidth: 3,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.35,
-    shadowRadius: 24,
-    elevation: 12,
-  },
-  victorySparklesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-    marginBottom: 4,
-  },
-  victoryTrophyCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  victoryGameTag: {
-    fontSize: 12,
-    fontWeight: '900',
-    letterSpacing: 1.5,
-    marginTop: 6,
-  },
-  victoryWinnerTitle: {
-    fontSize: 30,
-    fontWeight: '900',
-    color: c.text,
-    fontFamily: SERIF_FONT,
-    textAlign: 'center',
-    marginTop: 4,
-  },
-  victorySubtitle: {
-    fontSize: 14,
-    color: c.textSecondary,
-    textAlign: 'center',
-    marginTop: 6,
-    lineHeight: 20,
-  },
-  victoryRewardPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 20,
-    marginTop: 16,
-  },
-  victoryRewardText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: c.primaryOn,
-    letterSpacing: 0.6,
-  },
-  victoryButtonsRow: {
-    width: '100%',
-    marginTop: 20,
-    gap: 10,
-  },
-  victoryPlayAgainBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 16,
-  },
-  victoryPlayAgainText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: c.primaryOn,
-  },
-  victoryCloseBtn: {
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  victoryCloseText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: c.textSecondary,
   },
   modalOverlay: {
     flex: 1,
@@ -5213,346 +4111,5 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: c.text,
-  },
-  // Modo Consola de Juego Profesional Independiente (Modo Zoom Pro)
-  arenaCardProDark: {
-    padding: 14,
-    borderRadius: 22,
-    backgroundColor: '#090e1a',
-    borderColor: '#1e293b',
-    borderWidth: 1.5,
-  },
-  proLiveBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  proLiveBadgeText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: c.primaryOn,
-    letterSpacing: 1,
-  },
-  proConsoleModalContainer: {
-    flex: 1,
-    backgroundColor: '#050811',
-  },
-  proConsoleTopHud: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 6,
-  },
-  proHudPlayerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  proHudDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  proHudPlayerName: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: '#cbd5e1',
-    letterSpacing: 0.8,
-  },
-  proHudPlayerScore: {
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  proHudCenterBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#1e293b',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  proHudCenterText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#fde047',
-  },
-  proConsoleTabsRow: {
-    flexDirection: 'row',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingBottom: 8,
-  },
-  proGameTabBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    borderRadius: 10,
-    paddingVertical: 7,
-    paddingHorizontal: 3,
-  },
-  proGameTabBtnActive: {
-    backgroundColor: '#1e293b',
-    borderColor: '#38bdf8',
-  },
-  proGameTabBtnText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: c.textSecondary,
-    letterSpacing: 0.4,
-  },
-  // Battleship 10x10 Pro (Batalla Naval de Mesa Completa)
-  bsInviteCard: {
-    width: '100%',
-    backgroundColor: c.surfaceAlt,
-    borderRadius: 20,
-    padding: 18,
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#bae6fd',
-    gap: 10,
-  },
-  bsInviteCardDark: {
-    backgroundColor: '#0f172a',
-    borderColor: '#0369a1',
-  },
-  bsRadarCircleIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: 'rgba(2, 132, 199, 0.14)',
-    borderWidth: 2,
-    borderColor: '#38bdf8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bsInviteTitle: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: c.text,
-    textAlign: 'center',
-    fontFamily: SERIF_FONT,
-  },
-  bsInviteDesc: {
-    fontSize: 12,
-    color: c.textSecondary,
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-  bsActionLaunchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    width: '100%',
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  bsActionLaunchText: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: c.primaryOn,
-  },
-  bsSetupTopBar: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  bsSetupInstruction: {
-    flex: 1,
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: c.textSecondary,
-  },
-  bsRotateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#38bdf8',
-  },
-  bsRotateBtnText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#0284c7',
-  },
-  bsShipsPickerRow: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  bsShipPickerPill: {
-    flex: 1,
-    paddingVertical: 5,
-    paddingHorizontal: 3,
-    borderRadius: 8,
-    backgroundColor: c.surfaceAlt,
-    borderWidth: 1,
-    borderColor: c.border,
-    alignItems: 'center',
-  },
-  bsShipPickerText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: c.textSecondary,
-  },
-  bsTopRow: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  bsStatusPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#f0f9ff',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 10,
-  },
-  bsStatusText: {
-    flex: 1,
-    fontSize: 10,
-    fontWeight: '800',
-    color: c.text,
-  },
-  bsModeSwitch: {
-    flexDirection: 'row',
-    backgroundColor: c.surfaceAlt,
-    borderRadius: 10,
-    padding: 2,
-    gap: 2,
-  },
-  bsModeBtn: {
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  bsModeBtnText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: c.textSecondary,
-  },
-  bsFleetSilhouettesBar: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  bsSilhouetteChip: {
-    flex: 1,
-    paddingVertical: 3,
-    paddingHorizontal: 4,
-    borderRadius: 7,
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  bsSilhouetteAlive: {
-    backgroundColor: '#0c4a6e',
-    borderColor: '#0284c7',
-  },
-  bsSilhouetteSunk: {
-    backgroundColor: '#450a0a',
-    borderColor: '#ef4444',
-  },
-  bsSilhouetteName: {
-    fontSize: 8,
-    fontWeight: '800',
-    color: '#e0f2fe',
-    marginBottom: 2,
-  },
-  bsSilhouetteBlocks: {
-    flexDirection: 'row',
-    gap: 1.5,
-  },
-  bsSilhouetteMiniBlock: {
-    width: 5,
-    height: 4,
-    borderRadius: 1,
-  },
-  bsGridOuter10x10: {
-    borderWidth: 2,
-    borderColor: '#38bdf8',
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#0284c7',
-  },
-  bsCoordHeaderCell: {
-    backgroundColor: '#0369a1',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 0.3,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-  },
-  bsCoordText: {
-    fontSize: 8,
-    fontWeight: '900',
-    color: '#7dd3fc',
-  },
-  bsCell10x10: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
-    backgroundColor: '#0284c7',
-    position: 'relative',
-  },
-  shipHullSegment: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shipTurretCircle: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#cbd5e1',
-    borderWidth: 1,
-    borderColor: '#475569',
-  },
-  shipBridgeDeck: {
-    width: 7,
-    height: 7,
-    borderRadius: 2,
-    backgroundColor: '#94a3b8',
-  },
-  bsCellMiss: {
-    backgroundColor: '#082f49',
-  },
-  bsCellHit: {
-    backgroundColor: '#9a3412',
-    borderColor: '#f97316',
-  },
-  bsWaterSplashDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#7dd3fc',
-    opacity: 0.75,
   },
 });

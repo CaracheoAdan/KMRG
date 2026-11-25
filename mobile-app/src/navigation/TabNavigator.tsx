@@ -1,6 +1,7 @@
-import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppState, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { createBottomTabNavigator, BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
 import { RootTabParamList } from '../types';
 import { TodayScreen } from '../screens/TodayScreen';
@@ -9,14 +10,25 @@ import { WriteScreen } from '../screens/WriteScreen';
 import { GamesScreen } from '../screens/GamesScreen';
 import { MemoriesScreen } from '../screens/MemoriesScreen';
 import { useTheme } from '../contexts/ThemeContext';
+import { useProfile } from '../contexts/ProfileContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getTodayMessage, subscribeMessagesCache } from '../services/StorageService';
+import { getGamesState, subscribeGamesState } from '../services/CoupleSyncService';
+import {
+  computeHasMyTurnInGames,
+  computeHasUnreadTodayLetter,
+} from '../services/feature/tabIndicatorsLogic';
+import { triggerLightTap } from '../utils/haptics';
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 
 const createAccessibleTabButton = (label: string, hint: string) => {
   return (props: BottomTabBarButtonProps) => (
     <TouchableOpacity
-      onPress={(e) => props.onPress?.(e as any)}
+      onPress={(e) => {
+        triggerLightTap();
+        props.onPress?.(e as any);
+      }}
       onLongPress={(e) => props.onLongPress?.(e as any)}
       style={props.style as any}
       activeOpacity={0.8}
@@ -32,10 +44,55 @@ const createAccessibleTabButton = (label: string, hint: string) => {
 
 export const TabNavigator: React.FC = () => {
   const { primaryColor, colors } = useTheme();
+  const { profile } = useProfile();
   const insets = useSafeAreaInsets();
+  const activeProfile = profile || 'Karla';
+
+  const [hasUnreadToday, setHasUnreadToday] = useState(false);
+  const [hasMyGameTurn, setHasMyGameTurn] = useState(false);
+
+  const refreshIndicators = useCallback(async () => {
+    try {
+      const [todayMsg, games] = await Promise.all([
+        getTodayMessage(activeProfile).catch(() => null),
+        getGamesState().catch(() => null),
+      ]);
+      setHasUnreadToday(computeHasUnreadTodayLetter(todayMsg, activeProfile));
+      setHasMyGameTurn(computeHasMyTurnInGames(games, activeProfile));
+    } catch {
+      // Ignorar errores silenciosos de indicadores
+    }
+  }, [activeProfile]);
+
+  useEffect(() => {
+    void refreshIndicators();
+
+    // Reacción inmediata ante cambios en caché de cartas o estado de juegos (sin polling agresivo)
+    const unsubMessages = subscribeMessagesCache(() => {
+      void getTodayMessage(activeProfile)
+        .then((todayMsg) => setHasUnreadToday(computeHasUnreadTodayLetter(todayMsg, activeProfile)))
+        .catch(() => undefined);
+    });
+    const unsubGames = subscribeGamesState((games) => {
+      setHasMyGameTurn(computeHasMyTurnInGames(games, activeProfile));
+    });
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') void refreshIndicators();
+    });
+    return () => {
+      unsubMessages();
+      unsubGames();
+      sub.remove();
+    };
+  }, [activeProfile, refreshIndicators]);
 
   return (
     <Tab.Navigator
+      screenListeners={{
+        state: () => {
+          void refreshIndicators();
+        },
+      }}
       screenOptions={{
         headerShown: false,
         freezeOnBlur: true,
@@ -45,9 +102,9 @@ export const TabNavigator: React.FC = () => {
           styles.tabBar,
           {
             backgroundColor: colors.surface,
-            borderTopColor: colors.border,
+            borderColor: colors.border,
             shadowColor: colors.shadow,
-            height: 64 + insets.bottom,
+            height: 66 + insets.bottom,
             paddingBottom: 8 + insets.bottom,
           },
         ],
@@ -60,7 +117,10 @@ export const TabNavigator: React.FC = () => {
         component={TodayScreen as any}
         options={{
           tabBarLabel: 'Hoy',
-          tabBarButton: createAccessibleTabButton('Hoy', 'Nuestro rincón de hoy') as any,
+          tabBarButton: createAccessibleTabButton(
+            hasUnreadToday ? 'Hoy, carta nueva sin leer' : 'Hoy',
+            'Nuestro rincón de hoy',
+          ) as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -73,6 +133,14 @@ export const TabNavigator: React.FC = () => {
                 size={20}
                 color={color}
               />
+              {hasUnreadToday && !focused ? (
+                <View
+                  style={[
+                    styles.subtleDot,
+                    { backgroundColor: primaryColor, borderColor: colors.surface },
+                  ]}
+                />
+              ) : null}
             </View>
           ),
         }}
@@ -111,18 +179,21 @@ export const TabNavigator: React.FC = () => {
             <View
               style={[
                 styles.writeIconHalo,
-                focused && { borderColor: `${primaryColor}45`, borderWidth: 2 },
+                { backgroundColor: colors.surface, borderColor: focused ? `${primaryColor}55` : colors.border },
               ]}
             >
-              <View
+              <LinearGradient
+                colors={[primaryColor, colors.primaryDark]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={[
                   styles.writeIconCircle,
-                  { backgroundColor: primaryColor, shadowColor: primaryColor },
-                  focused && { transform: [{ scale: 1.06 }] },
+                  { shadowColor: primaryColor },
+                  focused && { transform: [{ scale: 1.08 }] },
                 ]}
               >
-                <Ionicons name="pencil" size={17} color="#ffffff" />
-              </View>
+                <Ionicons name="pencil" size={18} color={colors.primaryOn} />
+              </LinearGradient>
             </View>
           ),
         }}
@@ -133,7 +204,10 @@ export const TabNavigator: React.FC = () => {
         component={GamesScreen as any}
         options={{
           tabBarLabel: 'Juegos',
-          tabBarButton: createAccessibleTabButton('Juegos', 'Minijuegos de pareja') as any,
+          tabBarButton: createAccessibleTabButton(
+            hasMyGameTurn ? 'Juegos, es tu turno' : 'Juegos',
+            'Minijuegos de pareja',
+          ) as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -146,6 +220,14 @@ export const TabNavigator: React.FC = () => {
                 size={20}
                 color={color}
               />
+              {hasMyGameTurn && !focused ? (
+                <View
+                  style={[
+                    styles.subtleDot,
+                    { backgroundColor: '#10b981', borderColor: colors.surface },
+                  ]}
+                />
+              ) : null}
             </View>
           ),
         }}
@@ -179,44 +261,58 @@ export const TabNavigator: React.FC = () => {
 
 const styles = StyleSheet.create({
   tabBar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 6,
-    elevation: 10,
+    borderTopWidth: 1,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingTop: 8,
+    paddingHorizontal: 6,
+    elevation: 16,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
   },
   tabBarLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 2,
+    fontSize: 10.5,
+    fontWeight: '700',
+    marginTop: 3,
+    letterSpacing: 0.2,
   },
   iconContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 3,
-    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 999,
+    position: 'relative',
+  },
+  subtleDot: {
+    position: 'absolute',
+    top: 2,
+    right: 8,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
   },
   activeIconContainer: {
-    transform: [{ scale: 1.04 }],
+    transform: [{ scale: 1.05 }],
   },
   writeIconHalo: {
-    padding: 2.5,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: 'transparent',
+    marginTop: Platform.OS === 'web' ? -8 : -14,
+    padding: 3,
+    borderRadius: 999,
+    borderWidth: 1.5,
   },
   writeIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
   },
 });

@@ -12,11 +12,11 @@
     "dev:mobile": "npm --workspace=mobile-app run start",
     "build:backend": "npm --workspace=backend run build",
     "build:apk": "npm --prefix mobile-app exec -- eas build -p android --profile preview",
-    "test": "npm --workspace=backend test",
+    "test": "npm --workspace=backend test && npm --workspace=mobile-app test",
     "typecheck": "npx tsc --noEmit -p backend && npx tsc --noEmit -p mobile-app",
     "postinstall": "node scripts/patch-expo-notifications.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "Adan Javier Campos Caracheo",
   "license": "ISC"
 }

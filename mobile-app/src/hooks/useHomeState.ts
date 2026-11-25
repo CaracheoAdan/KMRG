@@ -14,14 +14,29 @@ function ensureSharedHomeRealtimeChannel(): void {
   if (sharedHomeChannelInitialized) return;
   sharedHomeChannelInitialized = true;
 
+  const handleHomePayload = (payloadData?: Partial<HomeState> | null) => {
+    if (payloadData) {
+      void applyIncomingRealtimeHomeState(payloadData);
+    }
+  };
+
   supabase
     .channel('kmrg-shared-home-state')
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'interactions' },
       (payload: { new?: { type?: string; payload?: Partial<HomeState> } }) => {
-        if (payload.new?.type === 'sync_home_state' && payload.new?.payload) {
-          void applyIncomingRealtimeHomeState(payload.new.payload);
+        if (payload.new?.type === 'sync_home_state') {
+          handleHomePayload(payload.new?.payload);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'couple_states' },
+      (payload: { new?: { state_key?: string; payload?: Partial<HomeState> } }) => {
+        if (payload.new?.state_key === 'sync_home_state') {
+          handleHomePayload(payload.new?.payload);
         }
       }
     )

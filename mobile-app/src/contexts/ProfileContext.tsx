@@ -138,6 +138,15 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'couple_states' },
+        (payload: any) => {
+          if (payload.new?.state_key === 'sync_home_state') {
+            void loadPartnerProfiles();
+          }
+        }
+      )
       .subscribe();
 
     return () => {

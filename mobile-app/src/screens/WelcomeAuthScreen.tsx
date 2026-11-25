@@ -18,6 +18,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
 import { UserProfile } from '../types';
 import { setCurrentProfile } from '../services/StorageService';
+import {
+  getConfiguredEmailForProfile,
+  isSupabaseAuthEnabled,
+  signInCoupleWithSupabaseAuth,
+} from '../services/SupabaseAuthService';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { FONTS, COLORS } from '../theme/designSystem';
@@ -36,7 +41,11 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   const { colors, isDark } = useTheme();
   const [selectedRole, setSelectedRole] = useState<UserProfile | null>(null);
   const [pin, setPin] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   const [pinError, setPinError] = useState(false);
+  const supabaseAuthMode = isSupabaseAuthEnabled();
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutRemaining, setLockoutRemaining] = useState(0);
   const authScrollRef = useRef<any>(null);
@@ -79,16 +88,36 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     setSelectedRole(role);
     setPin('');
     setPinError(false);
+    if (supabaseAuthMode) {
+      setAuthEmail(getConfiguredEmailForProfile(role));
+      setAuthPassword('');
+    }
   };
 
   const handleConfirm = async () => {
-    if (!selectedRole) return;
+    if (!selectedRole || authBusy) return;
 
     if (lockoutRemaining > 0) {
       Alert.alert(
         'Acceso bloqueado temporalmente',
         `Demasiados intentos fallidos. Intenta de nuevo en ${lockoutRemaining} segundos.`
       );
+      return;
+    }
+
+    if (supabaseAuthMode) {
+      setAuthBusy(true);
+      const res = await signInCoupleWithSupabaseAuth(authEmail, authPassword);
+      setAuthBusy(false);
+      if (!res.ok) {
+        setPinError(true);
+        Alert.alert('Acceso denegado', res.error || 'Verifica tu correo y contraseña.');
+        return;
+      }
+      setFailedAttempts(0);
+      await AsyncStorage.multiRemove([LOCKOUT_UNTIL_KEY, FAILED_ATTEMPTS_KEY]);
+      await setCurrentProfile(selectedRole);
+      onAuthenticated(selectedRole);
       return;
     }
 
@@ -128,12 +157,37 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
         colors={
           isDark
             ? [colors.background, colors.surfaceAlt, colors.background]
-            : [colors.primaryLight, colors.background, '#f0f9ff']
+            : [colors.primaryLight, colors.background, '#fdf2f8']
         }
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={{ flex: 1 }}
+        style={{ flex: 1, position: 'relative' }}
       >
+      {/* Orbes ambientales decorativos */}
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          top: -70,
+          right: -60,
+          width: 220,
+          height: 220,
+          borderRadius: 110,
+          backgroundColor: `${colors.primary}18`,
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          bottom: -80,
+          left: -70,
+          width: 240,
+          height: 240,
+          borderRadius: 120,
+          backgroundColor: isDark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(147, 51, 234, 0.09)',
+        }}
+      />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -244,29 +298,83 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                 </Text>
               </View>
               <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
-                Ingresa el código privado de pareja para autorizar este teléfono:
+                {supabaseAuthMode
+                  ? 'Inicia sesión con tu cuenta privada de pareja para vincular este teléfono:'
+                  : 'Ingresa el código privado de pareja para autorizar este teléfono:'}
               </Text>
 
-              <TextInput
-                value={pin}
-                onChangeText={(val) => {
-                  setPin(val.replace(/[^0-9]/g, ''));
-                  setPinError(false);
-                }}
-                onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                placeholder="••••"
-                placeholderTextColor={colors.textMuted}
-                secureTextEntry
-                keyboardType="numeric"
-                maxLength={8}
-                editable={lockoutRemaining === 0}
-                style={[
-                  styles.pinInput,
-                  { backgroundColor: colors.surfaceAlt, borderColor: colors.border, color: colors.text },
-                  pinError && styles.pinInputError,
-                ]}
-                autoFocus
-              />
+              {supabaseAuthMode ? (
+                <>
+                  <TextInput
+                    value={authEmail}
+                    onChangeText={(val) => {
+                      setAuthEmail(val);
+                      setPinError(false);
+                    }}
+                    placeholder="correo@ejemplo.com"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    editable={!authBusy && lockoutRemaining === 0}
+                    style={[
+                      styles.pinInput,
+                      {
+                        backgroundColor: colors.surfaceAlt,
+                        borderColor: colors.border,
+                        color: colors.text,
+                        fontSize: 15,
+                        letterSpacing: 0,
+                        marginBottom: 10,
+                      },
+                    ]}
+                  />
+                  <TextInput
+                    value={authPassword}
+                    onChangeText={(val) => {
+                      setAuthPassword(val);
+                      setPinError(false);
+                    }}
+                    onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
+                    placeholder="Contraseña"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    editable={!authBusy && lockoutRemaining === 0}
+                    style={[
+                      styles.pinInput,
+                      {
+                        backgroundColor: colors.surfaceAlt,
+                        borderColor: colors.border,
+                        color: colors.text,
+                        fontSize: 15,
+                        letterSpacing: 0,
+                      },
+                      pinError && styles.pinInputError,
+                    ]}
+                  />
+                </>
+              ) : (
+                <TextInput
+                  value={pin}
+                  onChangeText={(val) => {
+                    setPin(val.replace(/[^0-9]/g, ''));
+                    setPinError(false);
+                  }}
+                  onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
+                  placeholder="••••"
+                  placeholderTextColor={colors.textMuted}
+                  secureTextEntry
+                  keyboardType="numeric"
+                  maxLength={8}
+                  editable={lockoutRemaining === 0}
+                  style={[
+                    styles.pinInput,
+                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, color: colors.text },
+                    pinError && styles.pinInputError,
+                  ]}
+                  autoFocus
+                />
+              )}
 
               <TouchableOpacity
                 onPress={() => void handleConfirm()}

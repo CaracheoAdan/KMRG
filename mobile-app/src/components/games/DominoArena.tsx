@@ -14,6 +14,7 @@ import { Ionicons } from '../ui/Icon';
 import { triggerGameHaptic } from '../../theme/gamesTheme';
 import { canPlayTile, calculateHandPips, getPlayableTiles, DOMINO_TARGET_SCORE } from './domino/dominoLogic';
 import { useProfile } from '../../contexts/ProfileContext';
+import { useTheme } from '../../contexts/ThemeContext';
 
 export interface DominoArenaProps {
   myHand: DominoTile[];
@@ -216,6 +217,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
   onNewRound,
 }) => {
   const { getDisplayName, getAvatarUri } = useProfile();
+  const { colors, isDark } = useTheme();
   const partnerProfile =
     /karl/i.test(partnerName) || partnerName === getDisplayName('Karla') ? 'Karla' : 'Javier';
   const partnerDisplayName = getDisplayName(partnerProfile);
@@ -338,12 +340,22 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
   }
 
   return (
-    <View style={styles.mainContainer}>
+    <View style={[styles.mainContainer, { backgroundColor: colors.background }]}>
       {/* 1. SECCIÓN RIVAL + BARRA DE CARRERA A LA META */}
-      <View style={styles.topHeaderGroup}>
+      <View
+        style={[
+          styles.topHeaderGroup,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
         <View style={styles.rivalBar}>
           <View style={styles.rivalProfile}>
-            <View style={[styles.avatarCircle, { backgroundColor: '#e2e8f0' }]}>
+            <View
+              style={[
+                styles.avatarCircle,
+                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+              ]}
+            >
               {partnerAvatarUri ? (
                 <Image
                   source={{ uri: partnerAvatarUri }}
@@ -351,10 +363,12 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
                   resizeMode="cover"
                 />
               ) : (
-                <Text style={styles.avatarLetter}>{partnerDisplayName.charAt(0).toUpperCase()}</Text>
+                <Text style={[styles.avatarLetter, { color: colors.text }]}>
+                  {partnerDisplayName.charAt(0).toUpperCase()}
+                </Text>
               )}
             </View>
-            <Text style={styles.rivalName} numberOfLines={1}>
+            <Text style={[styles.rivalName, { color: colors.text }]} numberOfLines={1}>
               {partnerDisplayName}
             </Text>
           </View>
@@ -396,8 +410,8 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
                 ]}
               />
             </View>
-            <Text style={styles.scoreRaceMeta}>Meta {DOMINO_TARGET_SCORE}</Text>
-            <View style={styles.scoreRaceTrackBg}>
+            <Text style={[styles.scoreRaceMeta, { color: colors.textMuted }]}>Meta {DOMINO_TARGET_SCORE}</Text>
+            <View style={[styles.scoreRaceTrackBg, { backgroundColor: colors.surfaceAlt }]}>
               <View
                 style={[
                   styles.scoreRaceFillPartner,
@@ -406,7 +420,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
               />
             </View>
           </View>
-          <Text style={styles.scoreRaceText}>{partnerDisplayName}: {partnerScore}</Text>
+          <Text style={[styles.scoreRaceText, { color: colors.text }]}>{partnerDisplayName}: {partnerScore}</Text>
         </View>
       </View>
 
@@ -602,13 +616,22 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
       </View>
 
       {/* 3. DOCK INFERIOR: MANO DEL JUGADOR LOCAL */}
-      <View style={styles.playerDock}>
+      <View
+        style={[
+          styles.playerDock,
+          {
+            backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+          },
+        ]}
+      >
         <View style={styles.dockHeader}>
           <View style={styles.dockTitleGroup}>
-            <Text style={styles.dockTitle} numberOfLines={1}>
+            <Text style={[styles.dockTitle, { color: colors.text }]} numberOfLines={1}>
               Fichas ({myHand.length})
             </Text>
-            <Text style={styles.dockPips} numberOfLines={1}>
+            <Text style={[styles.dockPips, { color: colors.textMuted }]} numberOfLines={1}>
               {myPips} pts
             </Text>
           </View>
@@ -635,7 +658,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
             <TouchableOpacity
               style={[
                 styles.dockBtn,
-                { backgroundColor: canDraw ? '#6366f1' : '#cbd5e1' },
+                { backgroundColor: canDraw ? '#6366f1' : isDark ? colors.surfaceAlt : '#cbd5e1' },
               ]}
               disabled={!canDraw}
               onPress={() => {
@@ -652,7 +675,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
             <TouchableOpacity
               style={[
                 styles.dockBtn,
-                { backgroundColor: canPass ? '#e11d48' : '#cbd5e1' },
+                { backgroundColor: canPass ? '#e11d48' : isDark ? colors.surfaceAlt : '#cbd5e1' },
               ]}
               disabled={!canPass}
               onPress={() => {
@@ -703,9 +726,14 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
         onRequestClose={() => setSideChoiceTile(null)}
       >
         <View style={styles.choiceBackdrop}>
-          <View style={styles.choiceCard}>
-            <Text style={styles.choiceTitle}>¿En qué extremo colocarás la ficha?</Text>
-            <Text style={styles.choiceSubtitle}>
+          <View
+            style={[
+              styles.choiceCard,
+              { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.choiceTitle, { color: colors.text }]}>¿En qué extremo colocarás la ficha?</Text>
+            <Text style={[styles.choiceSubtitle, { color: colors.textMuted }]}>
               Tu ficha {sideChoiceTile?.left}-{sideChoiceTile?.right} coincide en ambos lados:
             </Text>
 
