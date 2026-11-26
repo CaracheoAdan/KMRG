@@ -613,4 +613,54 @@ const kitStyles = StyleSheet.create({
   },
 });
 
+/** Bloque skeleton con pulso suave que reemplaza spinners genéricos respetando Reduce Motion. */
+export const SkeletonBlock: React.FC<{
+  width?: number | `${number}%`;
+  height: number;
+  borderRadius?: number;
+  style?: StyleProp<ViewStyle>;
+}> = ({ width = '100%', height, borderRadius = 12, style }) => {
+  const { colors } = useTheme();
+  const reducedMotion = useReducedMotion();
+  const pulse = useRef(new Animated.Value(0.45)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      pulse.setValue(0.65);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 0.9,
+          duration: 750,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.timing(pulse, {
+          toValue: 0.4,
+          duration: 750,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, reducedMotion]);
+
+  return (
+    <Animated.View
+      style={[
+        {
+          width,
+          height,
+          borderRadius,
+          backgroundColor: colors.surfaceAlt,
+          opacity: pulse,
+        },
+        style,
+      ]}
+    />
+  );
+};
+
 export { RADII };

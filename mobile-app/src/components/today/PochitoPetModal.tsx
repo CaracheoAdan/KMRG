@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { PochitoBear } from '../PochitoBear';
 import { HeartbeatHeatmap } from '../HeartbeatHeatmap';
@@ -214,26 +215,67 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
                 Nuestra mascota de pareja • Se alimenta cada vez que se mandan un corazón
               </Text>
 
-              {/* Habitación Acogedora de Pochito Osito */}
-              <View
-                style={[
-                  styles.bearRoomCard,
-                  {
-                    backgroundColor:
-                      petInfo.mood === 'feliz'
-                        ? `${primaryColor}0e`
-                        : petInfo.mood === 'seria'
-                          ? '#fffbeb'
-                          : '#f8fafc',
-                  },
-                ]}
-              >
-                <View style={styles.bearRoomWallDecor}>
-                  <View style={styles.wallPictureFrame}>
-                    <Text style={{ fontSize: 11 }}>🖼️</Text>
-                    <Text style={styles.wallPictureText}>Karlita & Javier 💕</Text>
-                  </View>
-                </View>
+              {/* Habitación Viva de Pochito Osito (cambia según la hora del día) */}
+              {(() => {
+                const hour = new Date().getHours();
+                const isMorning = hour >= 6 && hour < 12;
+                const isAfternoon = hour >= 12 && hour < 19;
+                const isNight = !isMorning && !isAfternoon;
+                const roomColors: readonly [string, string, string] = isNight
+                  ? ['#1e1b4b', '#312e81', '#1e293b']
+                  : isMorning
+                  ? ['#fef3c7', '#fde68a', '#ffedd5']
+                  : ['#ffedd5', '#fce7f3', '#ede9fe'];
+                const timeBadgeLabel = isNight
+                  ? 'Noche estrellada'
+                  : isMorning
+                  ? 'Mañana soleada'
+                  : 'Atardecer bonito';
+                const timeBadgeIcon = isNight
+                  ? 'moon'
+                  : isMorning
+                  ? 'sunny'
+                  : 'partly-sunny';
+
+                return (
+                  <LinearGradient
+                    colors={roomColors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={[
+                      styles.bearRoomCard,
+                      {
+                        borderColor: isNight ? 'rgba(165, 180, 252, 0.35)' : `${primaryColor}35`,
+                        borderWidth: 1,
+                      },
+                    ]}
+                  >
+                    <View style={styles.bearRoomWallDecor}>
+                      <View
+                        style={[
+                          styles.wallPictureFrame,
+                          { flexDirection: 'row', alignItems: 'center', gap: 5 },
+                          isNight && {
+                            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+                            borderColor: 'rgba(165, 180, 252, 0.35)',
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={timeBadgeIcon as any}
+                          size={12}
+                          color={isNight ? '#c7d2fe' : primaryColor}
+                        />
+                        <Text
+                          style={[
+                            styles.wallPictureText,
+                            isNight && { color: '#e0e7ff' },
+                          ]}
+                        >
+                          {timeBadgeLabel}
+                        </Text>
+                      </View>
+                    </View>
 
                 <View style={styles.pouStatsTopRow}>
                   <View style={[styles.pouBadgePill, { backgroundColor: '#ffffff' }]}>
@@ -353,7 +395,9 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
 
                 <View style={styles.pouBarContainer}>
                   <View style={styles.pouBarHeader}>
-                    <Text style={styles.pouBarLabel}>Amor y Bienestar</Text>
+                    <Text style={[styles.pouBarLabel, isNight && { color: '#e0e7ff' }]}>
+                      Amor y Bienestar
+                    </Text>
                     <Text
                       style={[
                         styles.pouBarPercent,
@@ -363,7 +407,7 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
                               ? '#10b981'
                               : petInfo.mood === 'seria'
                                 ? '#f59e0b'
-                                : '#64748b',
+                                : '#94a3b8',
                         },
                       ]}
                     >
@@ -393,7 +437,9 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
                   lastInteractionDate={homeState.lastInteractionDate}
                   primaryColor={primaryColor}
                 />
-              </View>
+                  </LinearGradient>
+                );
+              })()}
 
               {/* RANKING DE AMOR */}
               <View style={styles.petLoveLeaderCard}>

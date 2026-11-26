@@ -25,7 +25,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
-import { FadeSection, PressableScale, HeartbeatButton } from '../components/ui/Kit';
+import { FadeSection, PressableScale, HeartbeatButton, SkeletonBlock } from '../components/ui/Kit';
 import { Message, HomeState, UserProfile } from '../types';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -342,8 +342,7 @@ export const TodayScreen: React.FC = () => {
     }
 
     if (todayMsg && !todayMsg.is_read) {
-      await markMessageAsRead(todayMsg.id);
-      void markSupabaseMessageRead(todayMsg.id);
+      // Mantenemos la carta sellada hasta que el usuario toque el sello de cera para abrirla
     }
 
     // Sincronizar datos automáticamente con los Widgets de la pantalla de inicio
@@ -608,6 +607,37 @@ export const TodayScreen: React.FC = () => {
     () => parseLetterContentAndPhoto(message?.content, currentLetterExtra?.photoUrl),
     [message?.content, currentLetterExtra?.photoUrl]
   );
+
+  // Sello de cera interactivo para cartas nuevas sin abrir + lluvia de corazones en Latido
+  const [unsealedLetterIds, setUnsealedLetterIds] = useState<Record<string, boolean>>({});
+  const [floatingHearts, setFloatingHearts] = useState<
+    Array<{ id: number; anim: Animated.Value; offsetX: number; size: number }>
+  >([]);
+  const isTodayLetterSealed = Boolean(
+    message && !message.is_read && !unsealedLetterIds[message.id]
+  );
+
+  const spawnFloatingHearts = useCallback(() => {
+    const baseId = Date.now();
+    const batch = [
+      { id: baseId + 1, anim: new Animated.Value(0), offsetX: -18, size: 16 },
+      { id: baseId + 2, anim: new Animated.Value(0), offsetX: 6, size: 20 },
+      { id: baseId + 3, anim: new Animated.Value(0), offsetX: 22, size: 14 },
+    ];
+    setFloatingHearts((prev) => [...prev.slice(-6), ...batch]);
+    batch.forEach((item, idx) => {
+      Animated.sequence([
+        Animated.delay(idx * 90),
+        Animated.timing(item.anim, {
+          toValue: 1,
+          duration: 1050,
+          useNativeDriver: isNative,
+        }),
+      ]).start(() => {
+        setFloatingHearts((prev) => prev.filter((h) => h.id !== item.id));
+      });
+    });
+  }, []);
 
   const todayQuestionDateStr = toLocalDateString(new Date());
   const todayDailyQuestion = useMemo(
@@ -905,8 +935,12 @@ export const TodayScreen: React.FC = () => {
     setSendingInteraction(true);
 
     try {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      setTimeout(() => {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      }, 130);
     } catch {}
+    spawnFloatingHearts();
 
     Animated.parallel([
       Animated.sequence([
@@ -1311,6 +1345,12 @@ export const TodayScreen: React.FC = () => {
                 onPress={() => {
                   if (message) {
                     triggerLightTap();
+                    if (isTodayLetterSealed) {
+                      setUnsealedLetterIds((prev) => ({ ...prev, [message.id]: true }));
+                      setMessage((prev) => (prev ? { ...prev, is_read: true } : prev));
+                      void markMessageAsRead(message.id);
+                      void markSupabaseMessageRead(message.id);
+                    }
                     setIsLetterModalOpen(true);
                   }
                 }}
@@ -1318,7 +1358,61 @@ export const TodayScreen: React.FC = () => {
                 style={styles.dsLetterTouch}
               >
                 {loading ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
+                  <View style={{ gap: 7, paddingVertical: 4 }}>
+                    <SkeletonBlock width="92%" height={14} borderRadius={7} />
+                    <SkeletonBlock width="78%" height={14} borderRadius={7} />
+                    <SkeletonBlock width="54%" height={11} borderRadius={6} />
+                  </View>
+                ) : isTodayLetterSealed && message ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      paddingVertical: 6,
+                    }}
+                  >
+                    <LinearGradient
+                      colors={[colors.primary, colors.primaryDark]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderWidth: 2,
+                        borderColor: 'rgba(255,255,255,0.65)',
+                        shadowColor: colors.primary,
+                        shadowOffset: { width: 0, height: 4 },
+                        shadowOpacity: 0.35,
+                        shadowRadius: 8,
+                        elevation: 5,
+                      }}
+                    >
+                      <Ionicons name="mail" size={20} color="#ffffff" />
+                    </LinearGradient>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[styles.dsLetterText, { fontSize: 15, lineHeight: 20 }]}
+                        numberOfLines={1}
+                      >
+                        Tienes una carta sellada
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: colors.primary,
+                          marginTop: 2,
+                        }}
+                        numberOfLines={1}
+                      >
+                        Toca el sello de cera para abrirla
+                      </Text>
+                    </View>
+                  </View>
                 ) : (
                   <>
                     <Text
@@ -1369,6 +1463,37 @@ export const TodayScreen: React.FC = () => {
                   disabled={sendingInteraction}
                   size={46}
                 />
+                {floatingHearts.map((h) => (
+                  <Animated.View
+                    key={h.id}
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      transform: [
+                        { translateX: h.offsetX },
+                        {
+                          translateY: h.anim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0, -68],
+                          }),
+                        },
+                        {
+                          scale: h.anim.interpolate({
+                            inputRange: [0, 0.25, 1],
+                            outputRange: [0.5, 1.15, 0.8],
+                          }),
+                        },
+                      ],
+                      opacity: h.anim.interpolate({
+                        inputRange: [0, 0.15, 0.75, 1],
+                        outputRange: [0, 1, 0.9, 0],
+                      }),
+                    }}
+                  >
+                    <Ionicons name="heart" size={h.size} color={colors.primary} />
+                  </Animated.View>
+                ))}
               </View>
             </View>
 
@@ -1387,64 +1512,78 @@ export const TodayScreen: React.FC = () => {
           </LinearGradient>
         </FadeSection>
 
-        {/* Banner de Notita Dibujada solo si es reciente (<24h) y no se ha abierto/ocultado */}
-        {latestPartnerDoodle && (
-          <View
-            style={[
-              styles.partnerDoodleBanner,
-              { backgroundColor: colors.surface, borderColor: `${colors.primary}35` },
-            ]}
+        {/* Avisos temporales (Notita dibujada + Pregunta del día): carrusel compacto si ambos están activos */}
+        {(latestPartnerDoodle || !bothAnsweredDaily) && (
+          <ScrollView
+            horizontal={Boolean(latestPartnerDoodle && !bothAnsweredDaily)}
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{
+              gap: 10,
+              flexGrow: 1,
+            }}
           >
-            <TouchableOpacity
-              activeOpacity={0.88}
-              onPress={() => {
-                void dismissPartnerDoodle(latestPartnerDoodle.id);
-                openFeature('napkin_doodle');
-              }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
-            >
-              <View style={[styles.doodleIconBadge, { backgroundColor: `${colors.primary}18` }]}>
-                <Ionicons name="brush" size={17} color={colors.primary} />
-              </View>
-              <View style={styles.doodleBannerTextCol}>
-                <View style={styles.doodleBannerHeaderRow}>
-                  <Text style={[styles.doodleBannerTitle, { color: colors.text }]} numberOfLines={1}>
-                    Notita dibujada de {getDisplayName(partnerRoleForLabel)}
-                  </Text>
-                  <View style={[styles.doodleTag, { backgroundColor: `${colors.primary}20` }]}>
-                    <Text style={[styles.doodleTagText, { color: colors.primary }]}>Nueva</Text>
+            {latestPartnerDoodle && (
+              <View
+                style={[
+                  styles.partnerDoodleBanner,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: `${colors.primary}35`,
+                    width: !bothAnsweredDaily ? 286 : '100%',
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  activeOpacity={0.88}
+                  onPress={() => {
+                    void dismissPartnerDoodle(latestPartnerDoodle.id);
+                    openFeature('napkin_doodle');
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
+                >
+                  <View style={[styles.doodleIconBadge, { backgroundColor: `${colors.primary}18` }]}>
+                    <Ionicons name="brush" size={17} color={colors.primary} />
                   </View>
-                </View>
-                <Text style={[styles.doodleBannerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
-                  "{latestPartnerDoodle.title}" · Toca para verla
-                </Text>
+                  <View style={styles.doodleBannerTextCol}>
+                    <View style={styles.doodleBannerHeaderRow}>
+                      <Text style={[styles.doodleBannerTitle, { color: colors.text }]} numberOfLines={1}>
+                        Notita dibujada de {getDisplayName(partnerRoleForLabel)}
+                      </Text>
+                      <View style={[styles.doodleTag, { backgroundColor: `${colors.primary}20` }]}>
+                        <Text style={[styles.doodleTagText, { color: colors.primary }]}>Nueva</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.doodleBannerSubtitle, { color: colors.textMuted }]} numberOfLines={1}>
+                      "{latestPartnerDoodle.title}" · Toca para verla
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => void dismissPartnerDoodle(latestPartnerDoodle.id)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={[styles.doodleDismissBtn, { backgroundColor: colors.surfaceAlt }]}
+                  accessibilityLabel="Ocultar aviso de notita dibujada"
+                >
+                  <Ionicons name="close" size={14} color={colors.textMuted} />
+                </TouchableOpacity>
               </View>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => void dismissPartnerDoodle(latestPartnerDoodle.id)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              style={[styles.doodleDismissBtn, { backgroundColor: colors.surfaceAlt }]}
-              accessibilityLabel="Ocultar aviso de notita dibujada"
-            >
-              <Ionicons name="close" size={14} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-        )}
+            )}
 
-        {/* Reto diario de Pregunta del día: visible hasta que ambos respondan hoy */}
-        {!bothAnsweredDaily && (
-          <TouchableOpacity
-            activeOpacity={0.88}
-            onPress={() => openFeature('daily_question')}
-            style={[
-              styles.dailyQuestionBanner,
-              {
-                backgroundColor: myAnsweredDaily ? colors.surface : colors.primaryLight,
-                borderColor: myAnsweredDaily ? colors.border : `${colors.primary}55`,
-              },
-            ]}
-            accessibilityLabel="Abrir Pregunta del día"
-          >
+            {!bothAnsweredDaily && (
+              <TouchableOpacity
+                activeOpacity={0.88}
+                onPress={() => openFeature('daily_question')}
+                style={[
+                  styles.dailyQuestionBanner,
+                  {
+                    backgroundColor: myAnsweredDaily ? colors.surface : colors.primaryLight,
+                    borderColor: myAnsweredDaily ? colors.border : `${colors.primary}55`,
+                    width: latestPartnerDoodle ? 296 : '100%',
+                  },
+                ]}
+                accessibilityLabel="Abrir Pregunta del día"
+              >
             <View
               style={[
                 styles.dqIconBadge,
@@ -1501,6 +1640,8 @@ export const TodayScreen: React.FC = () => {
               </Text>
             </View>
           </TouchableOpacity>
+            )}
+          </ScrollView>
         )}
 
         {/* 2. DÍAS DE RELACIÓN Y PRÓXIMA CITA (JUNTOS LADO A LADO) */}
@@ -1777,7 +1918,7 @@ export const TodayScreen: React.FC = () => {
                       },
                     ]}
                   >
-                    {petInfo.mood === 'feliz' ? '😊 Feliz' : petInfo.mood === 'seria' ? '😐 Serio' : '🥺 Triste'}
+                    {petInfo.mood === 'feliz' ? 'Feliz' : petInfo.mood === 'seria' ? 'Serio' : 'Triste'}
                   </Text>
                 </View>
                 <View style={[styles.petLevelTag, { backgroundColor: `${colors.primary}18` }]}>
@@ -1786,10 +1927,10 @@ export const TodayScreen: React.FC = () => {
               </View>
               <Text style={styles.dsQuickSub} numberOfLines={1}>
                 {petInfo.leader === 'Empate'
-                  ? `Amor parejo (${petInfo.heartsFedKarla} 💕 c/u) · ${petInfo.effectiveHappiness}% de amor`
-                  : `👑 Más mimado por ${petInfo.leader === 'Karla' ? 'Karlita' : 'Javier'} (${
+                  ? `Amor parejo (${petInfo.heartsFedKarla} c/u) · ${petInfo.effectiveHappiness}% bienestar`
+                  : `Más mimado por ${petInfo.leader === 'Karla' ? 'Karlita' : 'Javier'} (${
                       petInfo.leader === 'Karla' ? petInfo.heartsFedKarla : petInfo.heartsFedJavier
-                    } 💕) · ${petInfo.effectiveHappiness}% de amor`}
+                    }) · ${petInfo.effectiveHappiness}% bienestar`}
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />

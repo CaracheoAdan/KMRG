@@ -682,6 +682,45 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 ) : null}
               </View>
 
+              {/* Chips sutiles de inspiración rápida cuando la hoja está vacía */}
+              {content.trim().length === 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ flexGrow: 0, marginBottom: 6 }}
+                  contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {[
+                    { label: 'Gracias por...', starter: 'Hoy quiero darte las gracias por ' },
+                    { label: 'Pensé en ti...', starter: 'Hoy pensé en ti cuando ' },
+                    { label: 'Amo de ti...', starter: 'Lo que más amo de ti es ' },
+                    { label: 'Te prometo...', starter: 'Te prometo que siempre ' },
+                  ].map((prompt) => (
+                    <TouchableOpacity
+                      key={prompt.label}
+                      onPress={() => {
+                        triggerLightTap();
+                        setContent(prompt.starter);
+                      }}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: `${themeColor}14`,
+                        borderWidth: 1,
+                        borderColor: `${themeColor}35`,
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: themeColor }}>
+                        {prompt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
               {/* Área de texto en la hoja */}
               <TextInput
                 multiline

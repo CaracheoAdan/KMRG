@@ -9,21 +9,31 @@ export interface ThemeColorPreset {
   name: string;
   hex: string;
   lightHex: string;
+  bgLight: string;
+  bgDark: string;
+  paperLight: string;
   emoji: string;
 }
 
 export const THEME_COLOR_PRESETS: ThemeColorPreset[] = [
-  { id: 'coral', name: 'Rosa Coral Cálido', hex: '#f43f5e', lightHex: '#ffe4e6', emoji: '💖' },
-  { id: 'pink', name: 'Rosa Pastel', hex: '#ec4899', lightHex: '#fce7f3', emoji: '🌸' },
-  { id: 'purple', name: 'Morado Karlita', hex: '#9333ea', lightHex: '#f3e8ff', emoji: '💜' },
-  { id: 'wine', name: 'Vino Tinto', hex: '#9f1239', lightHex: '#ffe4e6', emoji: '🍷' },
-  { id: 'red', name: 'Rojo Pasión', hex: '#e63946', lightHex: '#fff0f3', emoji: '❤️' },
-  { id: 'gold', name: 'Ámbar Cálido', hex: '#d97706', lightHex: '#fef9c3', emoji: '🍯' },
-  { id: 'sage', name: 'Verde Salvia', hex: '#059669', lightHex: '#d1fae5', emoji: '🌿' },
-  { id: 'blue', name: 'Azul Océano', hex: '#0284c7', lightHex: '#e0f2fe', emoji: '💙' },
-  { id: 'lavender', name: 'Lavanda Suave', hex: '#a855f7', lightHex: '#faf5ff', emoji: '✨' },
-  { id: 'brown', name: 'Café Moka', hex: '#78350f', lightHex: '#fef3c7', emoji: '☕' },
-  { id: 'black', name: 'Negro Elegante', hex: '#18181b', lightHex: '#f4f4f5', emoji: '🖤' },
+  { id: 'coral', name: 'Rosa Coral', hex: '#f43f5e', lightHex: '#ffe4e6', bgLight: '#fff1f2', bgDark: '#1c0d13', paperLight: '#fffafa', emoji: '💖' },
+  { id: 'pink', name: 'Sakura Pastel', hex: '#ec4899', lightHex: '#fce7f3', bgLight: '#fdf2f8', bgDark: '#1b0d17', paperLight: '#fffafd', emoji: '🌸' },
+  { id: 'purple', name: 'Morado Karlita', hex: '#9333ea', lightHex: '#f3e8ff', bgLight: '#f5ecff', bgDark: '#160d24', paperLight: '#fcfaff', emoji: '💜' },
+  { id: 'wine', name: 'Vino Borgoña', hex: '#9f1239', lightHex: '#ffe4e6', bgLight: '#fbeff2', bgDark: '#1c0a11', paperLight: '#fff9fa', emoji: '🍷' },
+  { id: 'red', name: 'Rojo Pasión', hex: '#dc2626', lightHex: '#fee2e2', bgLight: '#fef2f2', bgDark: '#1c0b0c', paperLight: '#fffafa', emoji: '❤️' },
+  { id: 'sunset', name: 'Atardecer', hex: '#ea580c', lightHex: '#ffedd5', bgLight: '#fff3e6', bgDark: '#1d1008', paperLight: '#fffbf5', emoji: '🌅' },
+  { id: 'gold', name: 'Miel Dorada', hex: '#d97706', lightHex: '#fef3c7', bgLight: '#fef7e0', bgDark: '#1b1408', paperLight: '#fffdf4', emoji: '🍯' },
+  { id: 'matcha', name: 'Bosque Matcha', hex: '#16a34a', lightHex: '#dcfce7', bgLight: '#ecfbf0', bgDark: '#0a1a10', paperLight: '#f8fff9', emoji: '🍵' },
+  { id: 'sage', name: 'Esmeralda', hex: '#059669', lightHex: '#d1fae5', bgLight: '#e8fbf4', bgDark: '#081a15', paperLight: '#f6fffc', emoji: '🌿' },
+  { id: 'turquoise', name: 'Turquesa', hex: '#0d9488', lightHex: '#ccfbf1', bgLight: '#e7faf7', bgDark: '#08191a', paperLight: '#f5fffe', emoji: '🏝️' },
+  { id: 'cyan', name: 'Cielo Polar', hex: '#0891b2', lightHex: '#cffafe', bgLight: '#e8f9fc', bgDark: '#08171e', paperLight: '#f5fdff', emoji: '🧊' },
+  { id: 'blue', name: 'Azul Océano', hex: '#0284c7', lightHex: '#e0f2fe', bgLight: '#eaf5ff', bgDark: '#081523', paperLight: '#f7fbff', emoji: '💙' },
+  { id: 'indigo', name: 'Índigo Galaxia', hex: '#4f46e5', lightHex: '#e0e7ff', bgLight: '#eef0ff', bgDark: '#0d0e24', paperLight: '#f8f9ff', emoji: '🌌' },
+  { id: 'lavender', name: 'Lavanda Mágica', hex: '#a855f7', lightHex: '#f3e8ff', bgLight: '#f6f0ff', bgDark: '#170e24', paperLight: '#fcfaff', emoji: '✨' },
+  { id: 'magenta', name: 'Fucsia Orquídea', hex: '#d946ef', lightHex: '#fae8ff', bgLight: '#fcf0ff', bgDark: '#1e0d22', paperLight: '#fffaff', emoji: '🌺' },
+  { id: 'terracotta', name: 'Terracota', hex: '#c2410c', lightHex: '#ffedd5', bgLight: '#f9efe7', bgDark: '#1c100a', paperLight: '#fffaf5', emoji: '🏺' },
+  { id: 'brown', name: 'Café Moka', hex: '#78350f', lightHex: '#fef3c7', bgLight: '#f6eee4', bgDark: '#18100a', paperLight: '#fdf9f3', emoji: '☕' },
+  { id: 'black', name: 'Obsidiana', hex: '#18181b', lightHex: '#f4f4f5', bgLight: '#f1f2f5', bgDark: '#09090b', paperLight: '#fafafa', emoji: '🖤' },
 ];
 
 interface ThemeContextType {
@@ -76,8 +86,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const colors = useMemo(
-    () => buildPalette(currentTheme.hex, isDark),
-    [currentTheme.hex, isDark],
+    () =>
+      buildPalette(currentTheme.hex, isDark, {
+        bgLight: currentTheme.bgLight,
+        bgDark: currentTheme.bgDark,
+        paperLight: currentTheme.paperLight,
+      }),
+    [currentTheme, isDark],
   );
 
   useEffect(() => {

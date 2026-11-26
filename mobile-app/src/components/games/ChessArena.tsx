@@ -208,6 +208,41 @@ export const ChessArena: React.FC<Props> = ({
   const javierName = getDisplayName('Javier');
   const isWinner = !!chess.winner;
   const isWhite = chess.turn === 'w';
+  const [boardTheme, setBoardTheme] = useState<'walnut' | 'emerald' | 'obsidian'>('walnut');
+
+  const BOARD_PALETTES = {
+    walnut: {
+      label: 'Nogal',
+      frameBg: '#451a03',
+      frameBorder: '#78350f',
+      light: '#fef3c7',
+      dark: '#854d0e',
+      lastLight: '#fef08a',
+      lastDark: '#a16207',
+      coord: '#fde68a',
+    },
+    emerald: {
+      label: 'Esmeralda',
+      frameBg: '#064e3b',
+      frameBorder: '#047857',
+      light: '#ecfdf5',
+      dark: '#059669',
+      lastLight: '#bbf7d0',
+      lastDark: '#10b981',
+      coord: '#a7f3d0',
+    },
+    obsidian: {
+      label: 'Obsidiana',
+      frameBg: '#0f172a',
+      frameBorder: '#334155',
+      light: '#e2e8f0',
+      dark: '#475569',
+      lastLight: '#bae6fd',
+      lastDark: '#0284c7',
+      coord: '#cbd5e1',
+    },
+  } as const;
+  const activeBoardPalette = BOARD_PALETTES[boardTheme];
 
   // Dimensionamiento simétrico que aprovecha el ancho completo con margen de 16px
   const maxH = Math.floor(SCREEN_H * 0.48);
@@ -343,11 +378,49 @@ export const ChessArena: React.FC<Props> = ({
         </View>
       </View>
 
-      {/* 3. Tablero de Madera Noble (Nogal / Arce) con Marco Biselado y Coordenadas Simétricas */}
+      {/* Selector compacto de estilo de tablero (Nogal / Esmeralda / Obsidiana) */}
+      <View style={{ width: frameWidth, flexDirection: 'row', justifyContent: 'flex-end', gap: 6, marginBottom: 4 }}>
+        {(['walnut', 'emerald', 'obsidian'] as const).map((key) => {
+          const active = boardTheme === key;
+          const pal = BOARD_PALETTES[key];
+          return (
+            <TouchableOpacity
+              key={key}
+              onPress={() => {
+                void triggerGameHaptic('selection');
+                setBoardTheme(key);
+              }}
+              activeOpacity={0.8}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 8,
+                paddingVertical: 3.5,
+                borderRadius: 99,
+                backgroundColor: active ? pal.frameBg : colors.surface,
+                borderWidth: 1,
+                borderColor: active ? pal.frameBorder : colors.border,
+              }}
+            >
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: pal.dark }} />
+              <Text style={{ fontSize: 10, fontWeight: '800', color: active ? '#ffffff' : colors.textSecondary }}>
+                {pal.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* 3. Tablero Noble con Marco Biselado y Coordenadas Simétricas */}
       <View
         style={[
           styles.woodOuterBevel,
-          { width: frameWidth },
+          {
+            width: frameWidth,
+            backgroundColor: activeBoardPalette.frameBg,
+            borderColor: activeBoardPalette.frameBorder,
+          },
           GAMES_THEME.shadows.boardDepth,
         ]}
       >
@@ -357,7 +430,7 @@ export const ChessArena: React.FC<Props> = ({
             <View style={{ width: coordSize }} />
             {COLS_LETTERS.map((col) => (
               <View key={col} style={{ width: cellSize, alignItems: 'center' }}>
-                <Text style={styles.coordLetterText}>{col}</Text>
+                <Text style={[styles.coordLetterText, { color: activeBoardPalette.coord }]}>{col}</Text>
               </View>
             ))}
             <View style={{ width: coordSize }} />
@@ -369,7 +442,7 @@ export const ChessArena: React.FC<Props> = ({
               <View key={r} style={{ flexDirection: 'row' }}>
                 {/* Coordenada Numérica Izquierda */}
                 <View style={[styles.coordNumberCell, { height: cellSize, width: coordSize }]}>
-                  <Text style={styles.coordNumberText}>{ROWS_NUMBERS[r]}</Text>
+                  <Text style={[styles.coordNumberText, { color: activeBoardPalette.coord }]}>{ROWS_NUMBERS[r]}</Text>
                 </View>
 
                 {/* 8 Casillas de la Fila */}
@@ -400,14 +473,14 @@ export const ChessArena: React.FC<Props> = ({
                   const symbolKey = piece ? `${piece.color}-${piece.type}` : '';
                   const glyph = piece ? CHESS_SYMBOLS[symbolKey] || '♟' : '';
 
-                  // Textura de madera cálida, brillo y relieve
-                  let squareBg = isDarkSquare ? '#854d0e' : '#fef3c7';
+                  // Paleta dinámica del tablero (Nogal / Esmeralda / Obsidiana)
+                  let squareBg: string = isDarkSquare ? activeBoardPalette.dark : activeBoardPalette.light;
                   if (isSelected) {
                     squareBg = '#facc15';
                   } else if (isCheckKing) {
                     squareBg = '#f87171';
                   } else if (isLastMove) {
-                    squareBg = isDarkSquare ? '#a16207' : '#fef08a';
+                    squareBg = isDarkSquare ? activeBoardPalette.lastDark : activeBoardPalette.lastLight;
                   }
 
                   return (

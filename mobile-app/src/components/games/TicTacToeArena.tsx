@@ -451,16 +451,25 @@ export const TicTacToeArena: React.FC<Props> = ({
         </View>
       )}
 
-      {/* 3. Tablero Neón: Vidrio Oscuro + 3 Filas Explícitas (Sin wrap de 2 columnas) */}
+      {/* 3. Tablero Editorial Neón / Amor con Doble Glow */}
       <View style={styles.boardCenterHolder}>
         <LinearGradient
-          colors={['#1e1b4b', '#2e1065', '#0f172a']}
+          colors={
+            symbolTheme === 'love'
+              ? ['#4c0519', '#831843', '#3b0764']
+              : ['#1e1b4b', '#2e1065', '#0f172a']
+          }
           style={[
             styles.boardWrapper,
             {
               width: exactBoardPx,
               height: exactBoardPx,
               padding: boardPadding,
+              borderWidth: 1.5,
+              borderColor:
+                symbolTheme === 'love'
+                  ? 'rgba(244, 114, 182, 0.45)'
+                  : 'rgba(129, 140, 248, 0.45)',
             },
             GAMES_THEME.shadows.boardDepth,
           ]}
@@ -510,12 +519,21 @@ export const TicTacToeArena: React.FC<Props> = ({
             ))}
           </View>
 
-          {/* Línea Ganadora Animada */}
+          {/* Línea Ganadora Animada con Halo Luminoso */}
           {winLineCoords && (
             <Svg
               style={StyleSheet.absoluteFill}
               pointerEvents="none"
             >
+              <Line
+                x1={winLineCoords.x1}
+                y1={winLineCoords.y1}
+                x2={winLineCoords.x2}
+                y2={winLineCoords.y2}
+                stroke="rgba(250, 204, 21, 0.32)"
+                strokeWidth={14}
+                strokeLinecap="round"
+              />
               <Line
                 x1={winLineCoords.x1}
                 y1={winLineCoords.y1}

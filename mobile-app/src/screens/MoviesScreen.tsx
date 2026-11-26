@@ -359,6 +359,7 @@ export const MoviesScreen: React.FC = () => {
   const [state, setState] = useState<MoviesAndPlansState>(DEFAULT_MOVIES_STATE);
   const [subTab, setSubTab] = useState<SubTab>('pending');
   const [movieSort, setMovieSort] = useState<MovieSortMode>('recent');
+  const [movieViewMode, setMovieViewMode] = useState<'list' | 'carousel'>('list');
   const [bucketFilter, setBucketFilter] = useState<'all' | 'pending' | 'completed'>('all');
   const [rouletteMovie, setRouletteMovie] = useState<MovieItem | null>(null);
 
@@ -1151,26 +1152,65 @@ export const MoviesScreen: React.FC = () => {
                     <Text style={[styles.sortBarLabel, { color: colors.textMuted }]}>
                       {activeMovieList.length} {activeMovieList.length === 1 ? 'título' : 'títulos'}
                     </Text>
-                    <PressableScale
-                      onPress={() => setMovieSort(nextSort.id)}
-                      style={[
-                        styles.sortChip,
-                        {
-                          backgroundColor: `${colors.primary}14`,
-                          borderColor: `${colors.primary}35`,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 5,
-                        },
-                      ]}
-                      scaleTo={0.95}
-                      accessibilityLabel={`Cambiar orden (actual: ${currentSort.label})`}
-                    >
-                      <Ionicons name="swap-vertical-outline" size={12} color={colors.primary} />
-                      <Text style={[styles.sortChipText, { color: colors.primary, fontWeight: '800' }]}>
-                        {currentSort.label}
-                      </Text>
-                    </PressableScale>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <PressableScale
+                        onPress={() =>
+                          setMovieViewMode((prev) => (prev === 'list' ? 'carousel' : 'list'))
+                        }
+                        style={[
+                          styles.sortChip,
+                          {
+                            backgroundColor:
+                              movieViewMode === 'carousel' ? colors.primary : colors.surfaceAlt,
+                            borderColor:
+                              movieViewMode === 'carousel' ? colors.primary : colors.border,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                          },
+                        ]}
+                        scaleTo={0.95}
+                        accessibilityLabel="Cambiar vista de cartelera"
+                      >
+                        <Ionicons
+                          name={movieViewMode === 'carousel' ? 'list' : 'albums-outline'}
+                          size={12}
+                          color={movieViewMode === 'carousel' ? '#ffffff' : colors.textSecondary}
+                        />
+                        <Text
+                          style={[
+                            styles.sortChipText,
+                            {
+                              color: movieViewMode === 'carousel' ? '#ffffff' : colors.textSecondary,
+                              fontWeight: '800',
+                            },
+                          ]}
+                        >
+                          {movieViewMode === 'carousel' ? 'Lista' : 'Cartelera'}
+                        </Text>
+                      </PressableScale>
+
+                      <PressableScale
+                        onPress={() => setMovieSort(nextSort.id)}
+                        style={[
+                          styles.sortChip,
+                          {
+                            backgroundColor: `${colors.primary}14`,
+                            borderColor: `${colors.primary}35`,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                          },
+                        ]}
+                        scaleTo={0.95}
+                        accessibilityLabel={`Cambiar orden (actual: ${currentSort.label})`}
+                      >
+                        <Ionicons name="swap-vertical-outline" size={12} color={colors.primary} />
+                        <Text style={[styles.sortChipText, { color: colors.primary, fontWeight: '800' }]}>
+                          {currentSort.label}
+                        </Text>
+                      </PressableScale>
+                    </View>
                   </View>
                 );
               })()}
@@ -1243,8 +1283,106 @@ export const MoviesScreen: React.FC = () => {
               )}
             </View>
 
-            {/* Lista Virtualizada de Películas */}
-            <FlatList
+            {/* Lista Virtualizada o Cartelera Visual "Noche de Película" */}
+            {movieViewMode === 'carousel' && activeMovieList.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{
+                  paddingHorizontal: 6,
+                  paddingVertical: 8,
+                  gap: 14,
+                  alignItems: 'center',
+                }}
+              >
+                {activeMovieList.map((movie) => (
+                  <PressableScale
+                    key={movie.id}
+                    onPress={() => openRateModal(movie)}
+                    scaleTo={0.97}
+                    style={{
+                      width: 236,
+                      borderRadius: 22,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      overflow: 'hidden',
+                      shadowColor: colors.shadow,
+                      shadowOffset: { width: 0, height: 6 },
+                      shadowOpacity: 0.14,
+                      shadowRadius: 14,
+                      elevation: 5,
+                    }}
+                  >
+                    <View style={{ width: '100%', height: 240, backgroundColor: colors.surfaceAlt }}>
+                      {movie.posterUrl ? (
+                        <Image
+                          source={{ uri: optimizePosterUrl(movie.posterUrl) }}
+                          style={{ width: '100%', height: '100%' }}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <LinearGradient
+                          colors={[colors.primary, colors.primaryDark]}
+                          style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Ionicons name="film" size={44} color="#ffffff" />
+                        </LinearGradient>
+                      )}
+                      <View
+                        style={{
+                          position: 'absolute',
+                          top: 10,
+                          left: 10,
+                          backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 99,
+                        }}
+                      >
+                        <Text style={{ color: '#ffffff', fontSize: 10.5, fontWeight: '800' }}>
+                          {movie.genre || 'Película'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={{ padding: 12, gap: 6 }}>
+                      <Text
+                        style={{
+                          fontSize: 15.5,
+                          fontWeight: '800',
+                          color: colors.text,
+                          fontFamily: SERIF_FONT,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {movie.title}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: colors.textMuted }} numberOfLines={2}>
+                        {movie.synopsis || `Agregada por ${getDisplayName(movie.addedBy)}`}
+                      </Text>
+                      <View
+                        style={{
+                          marginTop: 4,
+                          backgroundColor: colors.primary,
+                          borderRadius: 12,
+                          paddingVertical: 8,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <Ionicons name="play" size={13} color={colors.primaryOn} />
+                        <Text style={{ color: colors.primaryOn, fontSize: 12, fontWeight: '800' }}>
+                          {subTab === 'pending' ? 'Elegir / Calificar' : 'Ver reseña'}
+                        </Text>
+                      </View>
+                    </View>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            ) : (
+              <FlatList
               style={{ flex: 1 }}
               data={activeMovieList}
               keyExtractor={(item) => item.id}
@@ -1300,7 +1438,8 @@ export const MoviesScreen: React.FC = () => {
                   onDeleteMovie={handleDeleteMovie}
                 />
               )}
-            />
+              />
+            )}
           </View>
         )}
 

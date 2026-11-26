@@ -24,7 +24,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
-import { PressableScale, EmptyState, AvatarCircle } from '../components/ui/Kit';
+import { PressableScale, EmptyState, AvatarCircle, SkeletonBlock } from '../components/ui/Kit';
 import * as ImagePicker from 'expo-image-picker';
 import { PhotoCalendar } from '../components/PhotoCalendar';
 import { DatePickerModal } from '../components/DatePickerModal';
@@ -1577,9 +1577,16 @@ export const MemoriesScreen: React.FC = () => {
       </View>
 
       {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={primaryColor} />
-          <Text style={styles.loadingText}>Cargando recuerdos...</Text>
+        <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12, gap: 12 }}>
+          <SkeletonBlock height={88} borderRadius={20} />
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <SkeletonBlock width="48%" height={175} borderRadius={18} />
+            <SkeletonBlock width="48%" height={175} borderRadius={18} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <SkeletonBlock width="48%" height={175} borderRadius={18} />
+            <SkeletonBlock width="48%" height={175} borderRadius={18} />
+          </View>
         </View>
       ) : (
         <View style={styles.fixedViewport}>

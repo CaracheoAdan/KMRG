@@ -44,6 +44,8 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
   }) => {
     const photoPinchStartDistRef = useRef<number | null>(null);
     const photoPinchBaseScaleRef = useRef<number>(1);
+    const swipeStartXRef = useRef<number | null>(null);
+    const swipeStartYRef = useRef<number | null>(null);
 
     return (
       <Modal
@@ -71,10 +73,15 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                       onTouchStart={(e: any) => {
                         const touches = e?.nativeEvent?.touches;
                         if (touches && touches.length === 2) {
+                          swipeStartXRef.current = null;
+                          swipeStartYRef.current = null;
                           const dx = touches[0].pageX - touches[1].pageX;
                           const dy = touches[0].pageY - touches[1].pageY;
                           photoPinchStartDistRef.current = Math.hypot(dx, dy);
                           photoPinchBaseScaleRef.current = photoZoomScale;
+                        } else if (touches && touches.length === 1 && photoZoomScale <= 1) {
+                          swipeStartXRef.current = touches[0].pageX;
+                          swipeStartYRef.current = touches[0].pageY;
                         }
                       }}
                       onTouchMove={(e: any) => {
@@ -96,8 +103,30 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                           setPhotoZoomScale(Number(nextScale.toFixed(2)));
                         }
                       }}
-                      onTouchEnd={() => {
+                      onTouchEnd={(e: any) => {
                         photoPinchStartDistRef.current = null;
+                        if (
+                          swipeStartXRef.current !== null &&
+                          swipeStartYRef.current !== null &&
+                          photoZoomScale <= 1
+                        ) {
+                          const changed = e?.nativeEvent?.changedTouches?.[0];
+                          if (changed) {
+                            const dx = changed.pageX - swipeStartXRef.current;
+                            const dy = changed.pageY - swipeStartYRef.current;
+                            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                              if (dx < 0 && hasNext) {
+                                setPhotoZoomScale(1);
+                                onSelectMilestone(navList[currentIdx + 1]);
+                              } else if (dx > 0 && hasPrev) {
+                                setPhotoZoomScale(1);
+                                onSelectMilestone(navList[currentIdx - 1]);
+                              }
+                            }
+                          }
+                        }
+                        swipeStartXRef.current = null;
+                        swipeStartYRef.current = null;
                       }}
                     >
                       <Image

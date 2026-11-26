@@ -108,23 +108,37 @@ export interface ThemePalette {
   isDark: boolean;
 }
 
+export interface AtmosphereOverrides {
+  bgLight?: string;
+  bgDark?: string;
+  paperLight?: string;
+}
+
 /**
- * Construye todos los tokens del tema a partir del color primario elegido por el usuario.
+ * Construye todos los tokens del tema a partir del color primario y la atmósfera elegida.
  * Ningún color de marca se hardcodea: todo se deriva de la paleta seleccionada.
  */
-export function buildPalette(primary: string, isDark: boolean): ThemePalette {
+export function buildPalette(
+  primary: string,
+  isDark: boolean,
+  atmosphere?: AtmosphereOverrides
+): ThemePalette {
   const dark = isDark;
+  const baseLightBg = atmosphere?.bgLight || mix('#faf6f2', primary, 0.12);
+  const baseDarkBg = atmosphere?.bgDark || mix('#0c0a12', primary, 0.14);
+  const baseLightPaper = atmosphere?.paperLight || mix('#ffffff', primary, 0.05);
+
   return {
     primary,
-    primaryLight: dark ? mix('#14111b', primary, 0.3) : mix('#ffffff', primary, 0.13),
+    primaryLight: dark ? mix('#14111b', primary, 0.34) : mix('#ffffff', primary, 0.16),
     primaryDark: mix(primary, '#000000', 0.28),
     primaryOn: getContrastTextColor(primary),
-    background: dark ? mix('#0c0a12', primary, 0.07) : mix('#faf6f2', primary, 0.05),
-    surface: dark ? mix('#171420', primary, 0.08) : '#ffffff',
-    surfaceAlt: dark ? mix('#221d2d', primary, 0.11) : mix('#f5efe9', primary, 0.06),
-    paper: dark ? mix('#231e1b', primary, 0.09) : '#fffcf4',
-    border: dark ? mix('#2e283a', primary, 0.18) : mix('#e6ddd5', primary, 0.16),
-    text: dark ? '#faf8f5' : mix('#181312', primary, 0.1),
+    background: dark ? baseDarkBg : baseLightBg,
+    surface: dark ? mix('#16131f', primary, 0.13) : '#ffffff',
+    surfaceAlt: dark ? mix('#221d2d', primary, 0.17) : mix(baseLightBg, primary, 0.08),
+    paper: dark ? mix('#201b24', primary, 0.13) : baseLightPaper,
+    border: dark ? mix('#2e283a', primary, 0.22) : mix('#e6ddd5', primary, 0.22),
+    text: dark ? '#faf8f5' : mix('#181312', primary, 0.12),
     textSecondary: dark ? '#ccc6be' : '#574f4a',
     textMuted: dark ? '#8e8780' : '#8d837c',
     danger: dark ? '#fb7185' : '#e11d48',
