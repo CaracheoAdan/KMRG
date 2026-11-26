@@ -10,6 +10,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   NavigationContainer,
+  DefaultTheme,
   createNavigationContainerRef,
 } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
@@ -67,7 +68,7 @@ const VALID_FEATURE_KEYS: CoupleFeatureKey[] = [
 
 function MainNavigator() {
   const { profile, isLoading, setProfile } = useProfile();
-  const { primaryColor } = useTheme();
+  const { primaryColor, colors, isDark } = useTheme();
   const { openFeature } = useCoupleFeatures();
 
   useEffect(() => {
@@ -209,10 +210,26 @@ function MainNavigator() {
     );
   }
 
+  const navTheme = {
+    ...DefaultTheme,
+    dark: isDark,
+    colors: {
+      ...DefaultTheme.colors,
+      primary: primaryColor,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.text,
+      border: colors.border,
+      notification: primaryColor,
+    },
+  };
+
   return (
-    <NavigationContainer ref={navigationRef}>
-      <TabNavigator />
-    </NavigationContainer>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <NavigationContainer ref={navigationRef} theme={navTheme}>
+        <TabNavigator />
+      </NavigationContainer>
+    </View>
   );
 }
 

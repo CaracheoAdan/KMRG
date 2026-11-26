@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AppState, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { AppState, Keyboard, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { createBottomTabNavigator, BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
@@ -50,6 +50,18 @@ export const TabNavigator: React.FC = () => {
 
   const [hasUnreadToday, setHasUnreadToday] = useState(false);
   const [hasMyGameTurn, setHasMyGameTurn] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const refreshIndicators = useCallback(async () => {
     try {
@@ -87,31 +99,37 @@ export const TabNavigator: React.FC = () => {
   }, [activeProfile, refreshIndicators]);
 
   return (
-    <Tab.Navigator
-      screenListeners={{
-        state: () => {
-          void refreshIndicators();
-        },
-      }}
-      screenOptions={{
-        headerShown: false,
-        freezeOnBlur: true,
-        tabBarActiveTintColor: primaryColor,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: [
-          styles.tabBar,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.border,
-            shadowColor: colors.shadow,
-            height: 66 + insets.bottom,
-            paddingBottom: 8 + insets.bottom,
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Tab.Navigator
+        tabBar={isKeyboardVisible ? () => null : undefined}
+        screenListeners={{
+          state: () => {
+            void refreshIndicators();
           },
-        ],
-        animation: 'fade',
-        tabBarLabelStyle: styles.tabBarLabel,
-      }}
-    >
+        }}
+        screenOptions={{
+          headerShown: false,
+          freezeOnBlur: true,
+          tabBarHideOnKeyboard: true,
+          sceneStyle: { backgroundColor: colors.background },
+          tabBarActiveTintColor: primaryColor,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarStyle: isKeyboardVisible
+            ? { display: 'none', height: 0, overflow: 'hidden' }
+            : [
+                styles.tabBar,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  shadowColor: colors.shadow,
+                  height: 56 + insets.bottom,
+                  paddingBottom: insets.bottom > 0 ? insets.bottom : 4,
+                },
+              ],
+          animation: 'fade',
+          tabBarLabelStyle: styles.tabBarLabel,
+        }}
+      >
       <Tab.Screen
         name="Hoy"
         component={TodayScreen as any}
@@ -255,7 +273,8 @@ export const TabNavigator: React.FC = () => {
           ),
         }}
       />
-    </Tab.Navigator>
+      </Tab.Navigator>
+    </View>
   );
 };
 
@@ -264,7 +283,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 8,
+    paddingTop: 4,
     paddingHorizontal: 6,
     elevation: 16,
     shadowColor: '#000',
@@ -299,7 +318,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1.05 }],
   },
   writeIconHalo: {
-    marginTop: Platform.OS === 'web' ? -8 : -14,
+    marginTop: Platform.OS === 'web' ? -6 : -10,
     padding: 3,
     borderRadius: 999,
     borderWidth: 1.5,

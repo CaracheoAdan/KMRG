@@ -1258,15 +1258,13 @@ export const TodayScreen: React.FC = () => {
   };
 
   const partnerRoleForLabel = currentProfile === 'Karla' ? 'Javier' : 'Karla';
-  const isCompactViewport = Dimensions.get('window').height < 680;
-  const RootBodyContainer: any = isCompactViewport ? ScrollView : View;
-  const rootBodyProps = isCompactViewport
-    ? {
-        style: { flex: 1 },
-        contentContainerStyle: [styles.fixedRootContainer, { flexGrow: 1 }],
-        showsVerticalScrollIndicator: false,
-      }
-    : { style: styles.fixedRootContainer };
+  const RootBodyContainer: any = ScrollView;
+  const rootBodyProps = {
+    style: { flex: 1 },
+    contentContainerStyle: styles.fixedRootContainer,
+    showsVerticalScrollIndicator: false,
+    bounces: false,
+  };
 
   return (
     <SafeAreaView
@@ -1961,24 +1959,27 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flex: 1,
   },
   fixedRootContainer: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 10,
+    paddingBottom: 14,
     gap: 10,
     justifyContent: 'space-between',
   },
   sectionHero: {
-    flex: 2.1,
-    minHeight: 125,
+    flex: 1.9,
+    minHeight: 126,
+    flexShrink: 0,
   },
   sectionTimeTogether: {
-    flex: 1.75,
-    minHeight: 112,
+    flex: 1.65,
+    minHeight: 118,
+    flexShrink: 0,
   },
   sectionMoodBlock: {
-    flex: 1.95,
-    minHeight: 114,
+    flex: 2.05,
+    minHeight: 168,
+    flexShrink: 0,
     justifyContent: 'space-between',
     gap: 6,
   },
@@ -1989,8 +1990,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     gap: 10,
   },
   sectionQuickRow: {
-    flex: 1.05,
-    minHeight: 62,
+    flex: 1.0,
+    minHeight: 74,
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'stretch',
     gap: 10,
@@ -2575,6 +2577,7 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 9,
     gap: 6,
+    overflow: 'hidden',
   },
   moodCardHeader: {
     flexDirection: 'row',

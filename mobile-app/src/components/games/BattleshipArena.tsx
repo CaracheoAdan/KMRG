@@ -60,7 +60,7 @@ export const BattleshipArena: React.FC<Props> = ({
   onReadyFleet,
   onFire,
   onReset,
-  onDragStateChange: _onDragStateChange,
+  onDragStateChange,
 }) => {
   const { getDisplayName, getAvatarUri } = useProfile();
   const partnerProfile: UserProfile = currentProfile === 'Karla' ? 'Javier' : 'Karla';
@@ -107,8 +107,12 @@ export const BattleshipArena: React.FC<Props> = ({
   const gridWidth = cellSize * 10;
   const exactFrameWidth = gridWidth + totalGutter;
 
-  // Pulso de radar
+  // Pulso de radar (solo activo en fase de invitación para no consumir CPU durante setup/combate)
   useEffect(() => {
+    if (bs.phase !== 'idle' && bs.phase !== 'invited') {
+      radarPulseAnim.setValue(0);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(radarPulseAnim, { toValue: 1, duration: 1400, useNativeDriver: true }),
@@ -117,7 +121,7 @@ export const BattleshipArena: React.FC<Props> = ({
     );
     loop.start();
     return () => loop.stop();
-  }, [radarPulseAnim]);
+  }, [radarPulseAnim, bs.phase]);
 
   // Limpiar timer de aviso
   useEffect(() => {
@@ -411,7 +415,7 @@ export const BattleshipArena: React.FC<Props> = ({
     onFire(idx);
   };
 
-  // Ref con estado actual para PanResponders y handlers
+  // Ref con estado actual para PanResponders y handlers (actualizado síncronamente en render)
   const stateRef = useRef({
     myFleet,
     selectedSetupShipId,
@@ -420,24 +424,63 @@ export const BattleshipArena: React.FC<Props> = ({
     coordsHeaderPx,
     amIReady,
     handleSmartRotate,
+    handleMoveShipToCell,
     onReadyFleet,
+    onDragStateChange,
     showBanner,
     triggerShake,
   });
-  useEffect(() => {
-    stateRef.current = {
-      myFleet,
-      selectedSetupShipId,
-      draggedShipId,
-      cellSize,
-      coordsHeaderPx,
-      amIReady,
-      handleSmartRotate,
-      onReadyFleet,
-      showBanner,
-      triggerShake,
-    };
-  });
+  stateRef.current = {
+    myFleet,
+    selectedSetupShipId,
+    draggedShipId,
+    cellSize,
+    coordsHeaderPx,
+    amIReady,
+    handleSmartRotate,
+    handleMoveShipToCell,
+    onReadyFleet,
+    onDragStateChange,
+    showBanner,
+    triggerShake,
+  };
+
+  // Cuadrícula 10x10 memorizada para fase setup: evita re-renderizar 100 celdas en cada movimiento del barco
+  const setupGridRows = useMemo(() => {
+    return Array.from({ length: 10 }).map((_, r) => (
+      <View key={r} style={{ flexDirection: 'row' }}>
+        <View style={[styles.coordNumberCell, { height: cellSize, width: coordsHeaderPx }]}>
+          <Text style={styles.coordNumberText}>{ROWS_NUMBERS[r]}</Text>
+        </View>
+        {Array.from({ length: 10 }).map((__, c) => {
+          const idx = r * 10 + c;
+          const isAlternate = (r + c) % 2 === 0;
+          return (
+            <TouchableOpacity
+              key={idx}
+              activeOpacity={0.7}
+              onPress={() => {
+                const { selectedSetupShipId: selId, handleMoveShipToCell: moveShip } = stateRef.current;
+                if (selId) {
+                  moveShip(selId, idx);
+                }
+              }}
+              style={[
+                styles.oceanCell,
+                {
+                  width: cellSize,
+                  height: cellSize,
+                  backgroundColor: isAlternate
+                    ? 'rgba(15, 45, 72, 0.52)'
+                    : 'rgba(6, 28, 49, 0.72)',
+                },
+              ]}
+            />
+          );
+        })}
+      </View>
+    ));
+  }, [cellSize, coordsHeaderPx]);
 
   // Ref para reducir re-renders durante el arrastre (throttling de celda objetivo)
   const lastGhostKeyRef = useRef<string>('');
@@ -453,12 +496,11 @@ export const BattleshipArena: React.FC<Props> = ({
       if (!panRespondersRef.current[shipId]) {
         panRespondersRef.current[shipId] = PanResponder.create({
           onStartShouldSetPanResponder: () => true,
-          onStartShouldSetPanResponderCapture: () => false,
-          onMoveShouldSetPanResponder: (_, gesture) =>
-            Math.abs(gesture.dx) > 3 || Math.abs(gesture.dy) > 3,
-          onMoveShouldSetPanResponderCapture: (_, gesture) =>
-            Math.abs(gesture.dx) > 3 || Math.abs(gesture.dy) > 3,
+          onStartShouldSetPanResponderCapture: () => true,
+          onMoveShouldSetPanResponder: () => true,
+          onMoveShouldSetPanResponderCapture: () => true,
           onPanResponderTerminationRequest: () => false,
+          onShouldBlockNativeResponder: () => true,
 
           onPanResponderGrant: () => {
             const {
@@ -466,7 +508,10 @@ export const BattleshipArena: React.FC<Props> = ({
               selectedSetupShipId: currentSelected,
               amIReady: ready,
               onReadyFleet: syncReady,
+              onDragStateChange: notifyDrag,
             } = stateRef.current;
+
+            notifyDrag?.(true);
 
             if (ready) {
               syncReady(currentFleet, false);
@@ -520,9 +565,12 @@ export const BattleshipArena: React.FC<Props> = ({
               cellSize: cSize,
               selectedSetupShipId: currentSelected,
               handleSmartRotate: rotateShip,
+              onDragStateChange: notifyDrag,
               showBanner: banner,
               triggerShake: shake,
             } = stateRef.current;
+
+            notifyDrag?.(false);
 
             const currentShip = currentFleet.find((s) => s.id === shipId);
             if (!currentShip) {
@@ -602,6 +650,7 @@ export const BattleshipArena: React.FC<Props> = ({
           },
 
           onPanResponderTerminate: () => {
+            stateRef.current.onDragStateChange?.(false);
             dragPan.setValue({ x: 0, y: 0 });
             setDraggedShipId(null);
             setGhostPlacement(null);
@@ -793,44 +842,9 @@ export const BattleshipArena: React.FC<Props> = ({
               ))}
             </View>
 
-            {/* Filas 1-10 */}
+            {/* Filas 1-10 (memorizadas para fluidez 60fps al arrastrar barcos) */}
             <View style={{ flexDirection: 'column', position: 'relative' }}>
-              {Array.from({ length: 10 }).map((_, r) => (
-                <View key={r} style={{ flexDirection: 'row' }}>
-                  <View
-                    style={[styles.coordNumberCell, { height: cellSize, width: coordsHeaderPx }]}
-                  >
-                    <Text style={styles.coordNumberText}>{ROWS_NUMBERS[r]}</Text>
-                  </View>
-
-                  {Array.from({ length: 10 }).map((_, c) => {
-                    const idx = r * 10 + c;
-                    const isAlternate = (r + c) % 2 === 0;
-
-                    return (
-                      <TouchableOpacity
-                        key={idx}
-                        activeOpacity={0.7}
-                        onPress={() => {
-                          if (selectedSetupShipId) {
-                            handleMoveShipToCell(selectedSetupShipId, idx);
-                          }
-                        }}
-                        style={[
-                          styles.oceanCell,
-                          {
-                            width: cellSize,
-                            height: cellSize,
-                            backgroundColor: isAlternate
-                              ? 'rgba(15, 45, 72, 0.52)'
-                              : 'rgba(6, 28, 49, 0.72)',
-                          },
-                        ]}
-                      />
-                    );
-                  })}
-                </View>
-              ))}
+              {setupGridRows}
 
               {/* Radar de sonar concéntrico y ondas oceánicas */}
               <OceanSonarOverlay gridWidth={gridWidth} coordsHeaderPx={coordsHeaderPx} />
