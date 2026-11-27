@@ -878,7 +878,7 @@ export const TodayScreen: React.FC = () => {
     await updateAndSyncHome(nextHome);
   };
 
-  const triggerPetTickle = (speechMessage?: string) => {
+  const triggerPetTickle = (speechMessage?: unknown) => {
     try {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
@@ -888,12 +888,16 @@ export const TodayScreen: React.FC = () => {
     ]).start();
 
     const tickleQuotes = [
-      '“¡Jiji! ¡Esas cosquillas en la pancita son lo máximo! 🐾💕”',
-      '“¡Más apapachos así! Mi panza se llena de amor 🥰”',
-      '“¡Brinco de pura alegría por ustedes dos! ✨🍯”',
-      '“¡Amo que me consientan tanto, son mi pareja favorita! 💖”',
+      '“¡Jiji! ¡Esas cosquillas en la pancita son lo máximo!”',
+      '“¡Más apapachos así! Mi panza se llena de amor.”',
+      '“¡Brinco de pura alegría por ustedes dos!”',
+      '“¡Amo que me consientan tanto, son mi pareja favorita!”',
     ];
-    const picked = speechMessage || tickleQuotes[Math.floor(Math.random() * tickleQuotes.length)];
+    const customText =
+      typeof speechMessage === 'string' && speechMessage.trim().length > 0
+        ? speechMessage
+        : null;
+    const picked = customText || tickleQuotes[Math.floor(Math.random() * tickleQuotes.length)];
     setIsPetTickled(true);
     setPetCustomSpeech(picked);
 

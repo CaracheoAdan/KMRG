@@ -329,7 +329,7 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
 
                 <TouchableOpacity
                   activeOpacity={0.9}
-                  onPress={onTriggerPetTickle}
+                  onPress={() => onTriggerPetTickle()}
                   style={styles.bearInteractiveArea}
                 >
                   <Animated.View
@@ -363,7 +363,7 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
 
                 <View style={styles.bearDialogueBubble}>
                   <Text style={styles.bearDialogueText}>
-                    {petCustomSpeech
+                    {typeof petCustomSpeech === 'string' && petCustomSpeech.trim().length > 0
                       ? petCustomSpeech
                       : petInfo.mood === 'feliz'
                         ? `“¡Hola! ¡Me encanta verlos tan unidos! Toca mi panza para hacerme cosquillas 🐾💕”`
