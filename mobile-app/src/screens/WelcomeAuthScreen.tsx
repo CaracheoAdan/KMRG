@@ -12,6 +12,7 @@ import {
   Image,
   Share,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +22,7 @@ import { Ionicons } from '../components/ui/Icon';
 import { UserProfile } from '../types';
 import { setCurrentProfile } from '../services/StorageService';
 import {
+  completeAuthFromDeepLinkUrl,
   CoupleLinkRecord,
   createCoupleInviteCode,
   formatCoupleInviteCode,
@@ -113,6 +115,31 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  // Capturar automáticamente el enlace de confirmación `kmrg://auth-callback` al tocar el correo
+  useEffect(() => {
+    if (!supabaseAuthMode) return;
+    const handleIncomingUrl = async (url?: string | null) => {
+      if (!url || !url.includes('auth-callback')) return;
+      setAuthBusy(true);
+      const res = await completeAuthFromDeepLinkUrl(url);
+      setAuthBusy(false);
+      if (!res.ok) {
+        Alert.alert('Enlace no válido', res.error || 'Solicita un nuevo correo de confirmación.');
+        return;
+      }
+      const roleToUse: UserProfile = selectedRole || 'Javier';
+      if (!selectedRole) setSelectedRole(roleToUse);
+      Alert.alert('¡Correo confirmado! 💖', 'Tu cuenta quedó verificada.');
+      await completeSignInAndCheckPairing(roleToUse);
+    };
+
+    void Linking.getInitialURL().then((url) => handleIncomingUrl(url));
+    const sub = Linking.addEventListener('url', (event) => {
+      void handleIncomingUrl(event.url);
+    });
+    return () => sub.remove();
+  }, [supabaseAuthMode, selectedRole]);
 
   const roleAccent = selectedRole === 'Karla' ? '#9333ea' : '#0284c7';
 
@@ -291,6 +318,24 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }
 
     Alert.alert('¡Correo verificado!', 'Tu cuenta ya quedó verificada. Ahora conectemos sus cuentas.');
+    await completeSignInAndCheckPairing(selectedRole);
+  };
+
+  const handleCheckEmailConfirmed = async () => {
+    if (!selectedRole || authBusy) return;
+    setAuthBusy(true);
+    const res = await signInCoupleWithSupabaseAuth(authEmail, authPassword);
+    setAuthBusy(false);
+    if (!res.ok) {
+      Alert.alert(
+        'Aún sin confirmar',
+        res.needsVerification
+          ? 'Todavía no aparece confirmado tu correo. Abre el correo de Supabase y toca "Confirm email address", luego vuelve aquí.'
+          : res.error || 'No se pudo iniciar sesión.'
+      );
+      return;
+    }
+    Alert.alert('¡Correo verificado! 💖', 'Tu cuenta ya está activa.');
     await completeSignInAndCheckPairing(selectedRole);
   };
 
@@ -707,7 +752,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
               </View>
             )}
 
-            {/* PASO 2: Verificación de código OTP enviado por correo */}
+            {/* PASO 2: Verificación de correo (por enlace de Supabase o código OTP de 6 dígitos) */}
             {selectedRole && authStep === 'verify_otp' && (
               <View style={[styles.pinCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.pinHeader}>
@@ -715,9 +760,35 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                   <Text style={[styles.pinTitle, { color: colors.text }]}>Verifica tu correo</Text>
                 </View>
                 <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
-                  Ingresa el código de 6 dígitos que enviamos a{' '}
-                  <Text style={{ fontWeight: '700', color: colors.text }}>{authEmail.trim()}</Text>
+                  Enviamos un correo de confirmación a{' '}
+                  <Text style={{ fontWeight: '700', color: colors.text }}>{authEmail.trim()}</Text>.
+                  {'\n'}Abre el correo y toca <Text style={{ fontWeight: '700', color: colors.text }}>"Confirm email address"</Text>, o escribe el código de 6 dígitos si llegó uno:
                 </Text>
+
+                <TouchableOpacity
+                  onPress={() => void handleCheckEmailConfirmed()}
+                  disabled={authBusy}
+                  style={[
+                    styles.confirmButton,
+                    { backgroundColor: authBusy ? '#adb5bd' : roleAccent, marginBottom: 14 },
+                  ]}
+                  activeOpacity={0.85}
+                >
+                  {authBusy ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Ionicons name="checkmark-circle" size={18} color="#ffffff" />
+                  )}
+                  <Text style={styles.confirmButtonText}>
+                    {authBusy ? 'Verificando...' : 'Ya confirmé mi correo → Continuar'}
+                  </Text>
+                </TouchableOpacity>
+
+                <View style={styles.dividerRow}>
+                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                  <Text style={[styles.dividerText, { color: colors.textMuted }]}>o si recibiste código de 6 dígitos</Text>
+                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                </View>
 
                 <TextInput
                   value={otpCode}
@@ -735,30 +806,25 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                     { backgroundColor: colors.surfaceAlt, borderColor: colors.border, color: colors.text },
                     pinError && styles.pinInputError,
                   ]}
-                  autoFocus
                 />
 
-                <TouchableOpacity
-                  onPress={() => void handleVerifyOtp()}
-                  disabled={authBusy || otpCode.trim().length < 6}
-                  style={[
-                    styles.confirmButton,
-                    {
-                      backgroundColor:
-                        authBusy || otpCode.trim().length < 6 ? '#adb5bd' : roleAccent,
-                    },
-                  ]}
-                  activeOpacity={0.85}
-                >
-                  {authBusy ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
+                {otpCode.trim().length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => void handleVerifyOtp()}
+                    disabled={authBusy || otpCode.trim().length < 6}
+                    style={[
+                      styles.confirmButton,
+                      {
+                        backgroundColor:
+                          authBusy || otpCode.trim().length < 6 ? '#adb5bd' : '#10b981',
+                      },
+                    ]}
+                    activeOpacity={0.85}
+                  >
                     <Ionicons name="shield-checkmark-outline" size={18} color="#ffffff" />
-                  )}
-                  <Text style={styles.confirmButtonText}>
-                    {authBusy ? 'Verificando...' : 'Confirmar código'}
-                  </Text>
-                </TouchableOpacity>
+                    <Text style={styles.confirmButtonText}>Confirmar código OTP</Text>
+                  </TouchableOpacity>
+                )}
 
                 <View style={styles.secondaryRow}>
                   <TouchableOpacity
@@ -769,7 +835,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                     <Text style={[styles.linkButtonText, { color: resendCooldown > 0 ? colors.textMuted : roleAccent }]}>
                       {resendCooldown > 0
                         ? `Reenviar en ${resendCooldown}s`
-                        : 'Reenviar código'}
+                        : 'Reenviar correo'}
                     </Text>
                   </TouchableOpacity>
 

@@ -82,6 +82,8 @@ function translateAuthError(message?: string): string {
   return message || 'No se pudo completar la autenticación.';
 }
 
+export const AUTH_CALLBACK_URL = 'kmrg://auth-callback';
+
 export async function signUpCoupleWithEmail(
   email: string,
   password: string,
@@ -100,6 +102,7 @@ export async function signUpCoupleWithEmail(
       email: cleanEmail,
       password,
       options: {
+        emailRedirectTo: AUTH_CALLBACK_URL,
         data: { kmrg_role: profile },
       },
     });
@@ -180,6 +183,9 @@ export async function resendSignupOtpCode(email: string): Promise<SupabaseAuthRe
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email: cleanEmail,
+      options: {
+        emailRedirectTo: AUTH_CALLBACK_URL,
+      },
     });
     if (error) {
       return { ok: false, error: translateAuthError(error.message) };
@@ -188,8 +194,57 @@ export async function resendSignupOtpCode(email: string): Promise<SupabaseAuthRe
   } catch (err: any) {
     return {
       ok: false,
-      error: err?.message || 'No se pudo reenviar el código.',
+      error: err?.message || 'No se pudo reenviar el correo.',
     };
+  }
+}
+
+export async function completeAuthFromDeepLinkUrl(url: string): Promise<SupabaseAuthResult> {
+  if (!url) return { ok: false, error: 'Enlace vacío.' };
+  try {
+    const hashPart = url.includes('#') ? url.split('#')[1] : '';
+    const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
+    const params = new URLSearchParams(hashPart || queryPart);
+    const queryParams = new URLSearchParams(queryPart);
+
+    const errDesc = params.get('error_description') || queryParams.get('error_description');
+    if (errDesc) {
+      return { ok: false, error: translateAuthError(decodeURIComponent(errDesc.replace(/\+/g, ' '))) };
+    }
+
+    const code = queryParams.get('code') || params.get('code');
+    if (code) {
+      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error || !data?.session) {
+        return { ok: false, error: translateAuthError(error?.message) };
+      }
+      return {
+        ok: true,
+        email: data.user?.email || '',
+        userId: data.user?.id,
+      };
+    }
+
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token');
+    if (accessToken && refreshToken) {
+      const { data, error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      if (error || !data?.session) {
+        return { ok: false, error: translateAuthError(error?.message) };
+      }
+      return {
+        ok: true,
+        email: data.user?.email || '',
+        userId: data.user?.id,
+      };
+    }
+
+    return { ok: false, error: 'El enlace no contiene una sesión válida.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'No se pudo procesar el enlace de confirmación.' };
   }
 }
 
