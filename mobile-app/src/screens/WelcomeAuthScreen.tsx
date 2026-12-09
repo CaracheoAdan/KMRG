@@ -34,7 +34,6 @@ import {
   signInCoupleWithSupabaseAuth,
   signOutCoupleSupabaseAuth,
   signUpCoupleWithEmail,
-  verifyEmailOtpCode,
 } from '../services/SupabaseAuthService';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -49,7 +48,7 @@ const LOCKOUT_UNTIL_KEY = '@kmrg_auth_lockout_until';
 const FAILED_ATTEMPTS_KEY = '@kmrg_auth_failed_attempts';
 
 type AuthMode = 'login' | 'register';
-type AuthStep = 'credentials' | 'verify_otp' | 'pair_couple';
+type AuthStep = 'credentials' | 'verify_email' | 'pair_couple';
 
 export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfile) => void }> = ({
   onAuthenticated,
@@ -63,7 +62,6 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [otpCode, setOtpCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [coupleLink, setCoupleLink] = useState<CoupleLinkRecord | null>(null);
   const [partnerCodeInput, setPartnerCodeInput] = useState('');
@@ -148,7 +146,6 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     setPin('');
     setPinError(false);
     setAuthStep('credentials');
-    setOtpCode('');
     if (supabaseAuthMode) {
       const configured = getConfiguredEmailForProfile(role);
       if (configured) setAuthEmail(configured);
@@ -240,12 +237,11 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
         }
 
         if (res.needsVerification) {
-          setOtpCode('');
           setResendCooldown(RESEND_COOLDOWN_SECONDS);
-          setAuthStep('verify_otp');
+          setAuthStep('verify_email');
           Alert.alert(
-            'Código enviado a tu correo',
-            `Revisa ${cleanEmail} e ingresa el código de 6 dígitos para verificar tu cuenta.`
+            'Enlace de confirmación enviado',
+            `Revisa ${cleanEmail} y toca "Confirm email address". Luego regresa aquí y pulsa "Ya confirmé mi correo".`
           );
           return;
         }
@@ -261,11 +257,10 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
 
       if (!res.ok) {
         if (res.needsVerification) {
-          setOtpCode('');
-          setAuthStep('verify_otp');
+          setAuthStep('verify_email');
           Alert.alert(
-            'Verifica tu correo',
-            'Tu cuenta aún necesita confirmar el código enviado a tu correo. Puedes ingresarlo ahora o reenviar uno nuevo.'
+            'Confirma tu correo',
+            'Tu cuenta aún necesita confirmar el enlace enviado a tu correo. Ábrelo y luego pulsa "Ya confirmé mi correo".'
           );
           return;
         }
@@ -305,22 +300,6 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     onAuthenticated(selectedRole);
   };
 
-  const handleVerifyOtp = async () => {
-    if (!selectedRole || authBusy) return;
-    setAuthBusy(true);
-    const res = await verifyEmailOtpCode(authEmail, otpCode);
-    setAuthBusy(false);
-
-    if (!res.ok) {
-      setPinError(true);
-      Alert.alert('Código no válido', res.error || 'Verifica el código de 6 dígitos.');
-      return;
-    }
-
-    Alert.alert('¡Correo verificado!', 'Tu cuenta ya quedó verificada. Ahora conectemos sus cuentas.');
-    await completeSignInAndCheckPairing(selectedRole);
-  };
-
   const handleCheckEmailConfirmed = async () => {
     if (!selectedRole || authBusy) return;
     setAuthBusy(true);
@@ -339,7 +318,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     await completeSignInAndCheckPairing(selectedRole);
   };
 
-  const handleResendOtp = async () => {
+  const handleResendVerificationEmail = async () => {
     if (resendCooldown > 0 || authBusy) return;
     setAuthBusy(true);
     const res = await resendSignupOtpCode(authEmail);
@@ -349,7 +328,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
       return;
     }
     setResendCooldown(RESEND_COOLDOWN_SECONDS);
-    Alert.alert('Código reenviado', `Enviamos un nuevo código de verificación a ${authEmail.trim()}.`);
+    Alert.alert('Correo reenviado', `Enviamos un nuevo enlace de confirmación a ${authEmail.trim()}.`);
   };
 
   const handleGenerateInvite = async () => {
@@ -614,7 +593,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
 
                     <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
                       {authMode === 'register'
-                        ? 'Registra tu correo: te enviaremos un código de 6 dígitos para verificarlo. Tus datos guardados se conservarán intactos.'
+                        ? 'Registra tu correo: te enviaremos un enlace para confirmarlo. Tus datos guardados se conservarán intactos.'
                         : 'Inicia sesión con tu correo verificado para sincronizar este teléfono:'}
                     </Text>
 
@@ -745,24 +724,25 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                       : authBusy
                       ? 'Procesando...'
                       : supabaseAuthMode && authMode === 'register'
-                      ? 'Crear cuenta y enviar código'
+                      ? 'Crear cuenta y enviar enlace'
                       : 'Entrar a Nuestro Espacio'}
                   </Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            {/* PASO 2: Verificación de correo (por enlace de Supabase o código OTP de 6 dígitos) */}
-            {selectedRole && authStep === 'verify_otp' && (
+            {/* PASO 2: Confirmación por enlace de correo */}
+            {selectedRole && authStep === 'verify_email' && (
               <View style={[styles.pinCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.pinHeader}>
                   <Ionicons name="mail-outline" size={18} color={roleAccent} />
-                  <Text style={[styles.pinTitle, { color: colors.text }]}>Verifica tu correo</Text>
+                  <Text style={[styles.pinTitle, { color: colors.text }]}>Confirma tu correo</Text>
                 </View>
                 <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
-                  Enviamos un correo de confirmación a{' '}
+                  Enviamos un enlace de confirmación a{' '}
                   <Text style={{ fontWeight: '700', color: colors.text }}>{authEmail.trim()}</Text>.
-                  {'\n'}Abre el correo y toca <Text style={{ fontWeight: '700', color: colors.text }}>"Confirm email address"</Text>, o escribe el código de 6 dígitos si llegó uno:
+                  {'\n\n'}1. Abre el correo y toca <Text style={{ fontWeight: '700', color: colors.text }}>"Confirm email address"</Text>.
+                  {'\n'}2. Regresa aquí y pulsa el botón de abajo para entrar.
                 </Text>
 
                 <TouchableOpacity
@@ -770,7 +750,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                   disabled={authBusy}
                   style={[
                     styles.confirmButton,
-                    { backgroundColor: authBusy ? '#adb5bd' : roleAccent, marginBottom: 14 },
+                    { backgroundColor: authBusy ? '#adb5bd' : roleAccent },
                   ]}
                   activeOpacity={0.85}
                 >
@@ -784,51 +764,9 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                   </Text>
                 </TouchableOpacity>
 
-                <View style={styles.dividerRow}>
-                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-                  <Text style={[styles.dividerText, { color: colors.textMuted }]}>o si recibiste código de 6 dígitos</Text>
-                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-                </View>
-
-                <TextInput
-                  value={otpCode}
-                  onChangeText={(val) => {
-                    setOtpCode(val.replace(/[^0-9]/g, ''));
-                    setPinError(false);
-                  }}
-                  placeholder="123456"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="numeric"
-                  maxLength={6}
-                  editable={!authBusy}
-                  style={[
-                    styles.pinInput,
-                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, color: colors.text },
-                    pinError && styles.pinInputError,
-                  ]}
-                />
-
-                {otpCode.trim().length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => void handleVerifyOtp()}
-                    disabled={authBusy || otpCode.trim().length < 6}
-                    style={[
-                      styles.confirmButton,
-                      {
-                        backgroundColor:
-                          authBusy || otpCode.trim().length < 6 ? '#adb5bd' : '#10b981',
-                      },
-                    ]}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="shield-checkmark-outline" size={18} color="#ffffff" />
-                    <Text style={styles.confirmButtonText}>Confirmar código OTP</Text>
-                  </TouchableOpacity>
-                )}
-
                 <View style={styles.secondaryRow}>
                   <TouchableOpacity
-                    onPress={() => void handleResendOtp()}
+                    onPress={() => void handleResendVerificationEmail()}
                     disabled={resendCooldown > 0 || authBusy}
                     style={styles.linkButton}
                   >
