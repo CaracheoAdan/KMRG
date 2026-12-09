@@ -128,7 +128,7 @@ export const TabNavigator: React.FC = () => {
     [],
   );
 
-  const bottomInset = Platform.OS === 'ios' ? insets.bottom : 0;
+  const bottomInset = Math.max(insets.bottom, 0);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -159,13 +159,14 @@ export const TabNavigator: React.FC = () => {
                   borderLeftWidth: 0,
                   borderRightWidth: 0,
                   shadowColor: colors.shadow,
-                  height: 56 + bottomInset,
-                  paddingBottom: bottomInset > 0 ? bottomInset : 4,
+                  height: 68 + bottomInset,
+                  paddingBottom: bottomInset > 0 ? bottomInset + 6 : 10,
                   marginBottom: 0,
                 },
               ],
           animation: 'fade',
           tabBarLabelStyle: styles.tabBarLabel,
+          tabBarItemStyle: styles.tabBarItem,
         }}
       >
       <Tab.Screen
@@ -316,7 +317,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
-    paddingTop: 4,
+    paddingTop: 8,
     paddingHorizontal: 6,
     elevation: 0,
     shadowColor: '#000',
@@ -324,10 +325,15 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 12,
   },
+  tabBarItem: {
+    paddingVertical: 2,
+  },
   tabBarLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '700',
     marginTop: 3,
+    paddingBottom: 2,
     letterSpacing: 0.2,
   },
   iconContainer: {

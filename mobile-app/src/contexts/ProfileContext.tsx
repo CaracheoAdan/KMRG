@@ -13,6 +13,7 @@ import {
   subscribeRealtimeInteractions,
 } from '../services/RealtimeHub';
 import {
+  hasActiveSupabaseAuthSession,
   isSupabaseAuthEnabled,
   signOutCoupleSupabaseAuth,
 } from '../services/SupabaseAuthService';
@@ -128,9 +129,17 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   useEffect(() => {
-    Promise.all([getCurrentProfile(), loadPartnerProfiles()])
-      .then(([savedProfile]) => {
-        setProfileState(savedProfile);
+    Promise.all([
+      getCurrentProfile(),
+      hasActiveSupabaseAuthSession(),
+      loadPartnerProfiles(),
+    ])
+      .then(([savedProfile, hasSession]) => {
+        if (isSupabaseAuthEnabled() && !hasSession) {
+          setProfileState(null);
+        } else {
+          setProfileState(savedProfile);
+        }
       })
       .finally(() => setIsLoading(false));
 
