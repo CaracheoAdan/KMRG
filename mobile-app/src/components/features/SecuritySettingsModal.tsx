@@ -1,18 +1,31 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
+  Share,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useProfile } from '../../contexts/ProfileContext';
 import {
   FeatureCard,
   FeatureModalProps,
   FeatureModalShell,
 } from './FeatureModalShell';
+import {
+  CoupleLinkRecord,
+  createCoupleInviteCode,
+  formatCoupleInviteCode,
+  getCurrentSupabaseUser,
+  getMyCoupleLink,
+  isSupabaseAuthEnabled,
+  joinCoupleWithInviteCode,
+} from '../../services/SupabaseAuthService';
 import {
   authenticateAppLock,
   BiometricCapability,
@@ -27,6 +40,7 @@ import {
 
 export const SecuritySettingsModal: React.FC<FeatureModalProps> = ({ visible, onClose }) => {
   const { colors, primaryColor } = useTheme();
+  const { profile } = useProfile();
   const [enabled, setEnabled] = useState(false);
   const [graceSeconds, setGraceSeconds] = useState(DEFAULT_GRACE_SECONDS);
   const [capability, setCapability] = useState<BiometricCapability>({
@@ -38,16 +52,61 @@ export const SecuritySettingsModal: React.FC<FeatureModalProps> = ({ visible, on
   });
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [coupleLink, setCoupleLink] = useState<CoupleLinkRecord | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [pairBusy, setPairBusy] = useState(false);
 
   const refreshState = useCallback(async () => {
-    const [settings, cap] = await Promise.all([
+    const [settings, cap, user, linkRes] = await Promise.all([
       getAppLockSettings(),
       getBiometricCapability(),
+      getCurrentSupabaseUser(),
+      getMyCoupleLink(),
     ]);
     setEnabled(settings.enabled);
     setGraceSeconds(settings.graceSeconds);
     setCapability(cap);
+    setAuthEmail(user?.email || null);
+    setCoupleLink(linkRes.link ?? null);
   }, []);
+
+  const handleGenerateCode = async () => {
+    if (!profile || pairBusy) return;
+    setPairBusy(true);
+    const res = await createCoupleInviteCode(profile);
+    setPairBusy(false);
+    if (!res.ok || !res.link) {
+      Alert.alert('No se pudo generar', res.error || 'Inicia sesión con tu correo primero.');
+      return;
+    }
+    setCoupleLink(res.link);
+  };
+
+  const handleShareCode = async () => {
+    if (!coupleLink?.invite_code) return;
+    try {
+      await Share.share({
+        message: `💖 Código para conectar nuestras cuentas en KMRG: ${coupleLink.invite_code}`,
+      });
+    } catch {}
+  };
+
+  const handleJoinCode = async () => {
+    if (!profile || pairBusy) return;
+    const formatted = formatCoupleInviteCode(joinCodeInput);
+    if (!formatted) return;
+    setPairBusy(true);
+    const res = await joinCoupleWithInviteCode(formatted, profile);
+    setPairBusy(false);
+    if (!res.ok || !res.link) {
+      Alert.alert('No se pudo conectar', res.error || 'Verifica el código.');
+      return;
+    }
+    setCoupleLink(res.link);
+    setJoinCodeInput('');
+    Alert.alert('¡Conectados! 💖', 'Sus cuentas ya están enlazadas en KMRG.');
+  };
 
   useEffect(() => {
     if (visible) {
@@ -110,6 +169,126 @@ export const SecuritySettingsModal: React.FC<FeatureModalProps> = ({ visible, on
       subtitle="Protege sus cartas, fotos y recuerdos con biometría"
       icon="shield-checkmark-outline"
     >
+      {/* Cuenta y Conexión de Pareja */}
+      {isSupabaseAuthEnabled() && (
+        <FeatureCard>
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.badgeCircle,
+                {
+                  backgroundColor:
+                    coupleLink?.status === 'connected'
+                      ? `${colors.success}20`
+                      : `${primaryColor}20`,
+                },
+              ]}
+            >
+              <Ionicons
+                name={coupleLink?.status === 'connected' ? 'heart' : 'mail-outline'}
+                size={22}
+                color={coupleLink?.status === 'connected' ? colors.success : primaryColor}
+              />
+            </View>
+            <View style={styles.statusTextCol}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                {coupleLink?.status === 'connected'
+                  ? 'Cuentas conectadas 💖'
+                  : 'Conexión de pareja por correo'}
+              </Text>
+              <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                {authEmail
+                  ? `Sesión activa: ${authEmail}`
+                  : 'Cierra sesión desde tu perfil para iniciar con tu correo verificado.'}
+              </Text>
+            </View>
+          </View>
+
+          {coupleLink?.status === 'connected' ? (
+            <View
+              style={[
+                styles.noticeBox,
+                { backgroundColor: `${colors.success}14`, borderColor: `${colors.success}40` },
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+              <Text style={[styles.noticeText, { color: colors.text }]}>
+                Conectados ({coupleLink.javier_email || 'Javier'} ↔ {coupleLink.karla_email || 'Karla'}). Código: {coupleLink.invite_code}
+              </Text>
+            </View>
+          ) : authEmail ? (
+            <View style={{ marginTop: 12, gap: 10 }}>
+              {coupleLink?.invite_code ? (
+                <View style={[styles.pairCodeBox, { backgroundColor: colors.surfaceAlt, borderColor: primaryColor }]}>
+                  <Text style={[styles.pairCodeLabel, { color: colors.textMuted }]}>
+                    COMPARTE ESTE CÓDIGO CON TU PAREJA
+                  </Text>
+                  <Text style={[styles.pairCodeValue, { color: primaryColor }]}>
+                    {coupleLink.invite_code}
+                  </Text>
+                  <View style={styles.pairButtonsRow}>
+                    <TouchableOpacity
+                      onPress={() => void handleShareCode()}
+                      style={[styles.pairBtn, { backgroundColor: primaryColor }]}
+                    >
+                      <Ionicons name="share-social" size={14} color="#ffffff" />
+                      <Text style={styles.pairBtnText}>Compartir</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => void refreshState()}
+                      style={[styles.pairBtn, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }]}
+                    >
+                      <Ionicons name="refresh" size={14} color={colors.text} />
+                      <Text style={[styles.pairBtnText, { color: colors.text }]}>Actualizar</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => void handleGenerateCode()}
+                  disabled={pairBusy}
+                  style={[styles.pairFullBtn, { backgroundColor: primaryColor }]}
+                >
+                  <Ionicons name="heart" size={16} color="#ffffff" />
+                  <Text style={styles.pairBtnText}>
+                    {pairBusy ? 'Generando...' : 'Generar código de conexión'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <View style={styles.joinRow}>
+                <TextInput
+                  value={joinCodeInput}
+                  onChangeText={setJoinCodeInput}
+                  placeholder="Código KMRG-1234"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="characters"
+                  maxLength={12}
+                  style={[
+                    styles.joinInput,
+                    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, color: colors.text },
+                  ]}
+                />
+                <TouchableOpacity
+                  onPress={() => void handleJoinCode()}
+                  disabled={pairBusy || !joinCodeInput.trim()}
+                  style={[
+                    styles.pairBtn,
+                    {
+                      backgroundColor:
+                        pairBusy || !joinCodeInput.trim() ? '#adb5bd' : colors.success,
+                      paddingHorizontal: 14,
+                    },
+                  ]}
+                >
+                  <Text style={styles.pairBtnText}>Conectar</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+        </FeatureCard>
+      )}
+
       {/* Estado de capacidad biométrica */}
       <FeatureCard>
         <View style={styles.statusRow}>
@@ -304,5 +483,64 @@ const styles = StyleSheet.create({
   optionDesc: {
     fontSize: 12,
     marginTop: 2,
+  },
+  pairCodeBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    alignItems: 'center',
+  },
+  pairCodeLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  pairCodeValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: 3,
+    marginVertical: 4,
+  },
+  pairButtonsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  pairBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  pairFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  pairBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  joinRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  joinInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1.5,
   },
 });

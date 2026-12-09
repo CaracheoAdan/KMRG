@@ -1,14 +1,20 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../config/supabase';
 import { UserProfile } from '../types';
 
+const COUPLE_LINK_CACHE_KEY = '@kmrg_couple_link_cache_v1';
+
 /**
- * Soporte híbrido/opcional para Supabase Auth.
- * Por defecto permanece inactivo (mantiene el flujo de PIN local) hasta que
- * `EXPO_PUBLIC_ENABLE_SUPABASE_AUTH=true` sea configurado junto con las 2 cuentas
- * en Supabase Authentication -> Users.
+ * Autenticación real con correo + verificación por código OTP en Supabase Auth
+ * y emparejamiento de pareja mediante código único (`couple_links`).
+ * Activo por defecto; puede desactivarse explícitamente con
+ * `EXPO_PUBLIC_ENABLE_SUPABASE_AUTH=false` para pruebas locales con PIN.
  */
 export function isSupabaseAuthEnabled(): boolean {
-  return String(process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH || '').toLowerCase() === 'true';
+  const raw = String(process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH ?? 'true')
+    .trim()
+    .toLowerCase();
+  return raw !== 'false' && raw !== '0';
 }
 
 export function getConfiguredEmailForProfile(profile: UserProfile): string {
@@ -18,10 +24,173 @@ export function getConfiguredEmailForProfile(profile: UserProfile): string {
   return (process.env.EXPO_PUBLIC_JAVIER_EMAIL || '').trim().toLowerCase();
 }
 
+export function formatCoupleInviteCode(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (/^\d{4}$/.test(cleaned)) {
+    return `KMRG-${cleaned}`;
+  }
+  if (/^KMRG\d{4}$/.test(cleaned)) {
+    return `KMRG-${cleaned.slice(4)}`;
+  }
+  return cleaned;
+}
+
 export interface SupabaseAuthResult {
   ok: boolean;
   email?: string;
+  userId?: string;
+  needsVerification?: boolean;
   error?: string;
+}
+
+export interface CoupleLinkRecord {
+  id: string;
+  invite_code: string;
+  javier_user_id: string | null;
+  javier_email: string | null;
+  karla_user_id: string | null;
+  karla_email: string | null;
+  status: 'pending' | 'connected';
+  paired_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CoupleLinkResult {
+  ok: boolean;
+  link?: CoupleLinkRecord | null;
+  error?: string;
+}
+
+function translateAuthError(message?: string): string {
+  const raw = (message || '').toLowerCase();
+  if (raw.includes('invalid login credentials')) {
+    return 'Correo o contraseña incorrectos.';
+  }
+  if (raw.includes('email not confirmed')) {
+    return 'Tu correo aún no ha sido verificado. Ingresa el código que llegó a tu bandeja.';
+  }
+  if (raw.includes('user already registered')) {
+    return 'Este correo ya tiene una cuenta registrada. Inicia sesión o verifica tu código.';
+  }
+  if (raw.includes('token has expired') || raw.includes('otp') || raw.includes('invalid')) {
+    return 'El código es incorrecto o expiró. Puedes solicitar uno nuevo.';
+  }
+  if (raw.includes('rate limit') || raw.includes('too many requests')) {
+    return 'Espera unos segundos antes de solicitar otro código.';
+  }
+  return message || 'No se pudo completar la autenticación.';
+}
+
+export async function signUpCoupleWithEmail(
+  email: string,
+  password: string,
+  profile: UserProfile,
+): Promise<SupabaseAuthResult> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { ok: false, error: 'Ingresa un correo electrónico válido.' };
+  }
+  if (!password || password.length < 6) {
+    return { ok: false, error: 'La contraseña debe tener al menos 6 caracteres.' };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: { kmrg_role: profile },
+      },
+    });
+    if (error) {
+      return { ok: false, error: translateAuthError(error.message) };
+    }
+    const needsVerification = !data.session;
+    return {
+      ok: true,
+      email: data.user?.email || cleanEmail,
+      userId: data.user?.id,
+      needsVerification,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'No se pudo crear la cuenta en Supabase Auth.',
+    };
+  }
+}
+
+export async function verifyEmailOtpCode(
+  email: string,
+  code: string,
+): Promise<SupabaseAuthResult> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanCode = code.trim().replace(/\s+/g, '');
+  if (!cleanEmail || cleanCode.length < 6) {
+    return { ok: false, error: 'Ingresa el código de 6 dígitos enviado a tu correo.' };
+  }
+
+  try {
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanCode,
+      type: 'signup',
+    });
+
+    if (error) {
+      // Fallback para proyectos configurados con OTP tipo 'email'
+      const fallback = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanCode,
+        type: 'email',
+      });
+      if (fallback.error || !fallback.data?.session) {
+        return {
+          ok: false,
+          error: translateAuthError(fallback.error?.message || error.message),
+        };
+      }
+      return {
+        ok: true,
+        email: fallback.data.user?.email || cleanEmail,
+        userId: fallback.data.user?.id,
+      };
+    }
+
+    return {
+      ok: true,
+      email: data.user?.email || cleanEmail,
+      userId: data.user?.id,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'No se pudo verificar el código.',
+    };
+  }
+}
+
+export async function resendSignupOtpCode(email: string): Promise<SupabaseAuthResult> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    return { ok: false, error: 'Ingresa tu correo primero.' };
+  }
+  try {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+    });
+    if (error) {
+      return { ok: false, error: translateAuthError(error.message) };
+    }
+    return { ok: true, email: cleanEmail };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'No se pudo reenviar el código.',
+    };
+  }
 }
 
 export async function signInCoupleWithSupabaseAuth(
@@ -38,17 +207,39 @@ export async function signInCoupleWithSupabaseAuth(
       password,
     });
     if (error || !data?.session) {
+      const msg = (error?.message || '').toLowerCase();
       return {
         ok: false,
-        error: error?.message || 'Credenciales inválidas en Supabase Auth.',
+        needsVerification: msg.includes('email not confirmed'),
+        error: translateAuthError(error?.message),
       };
     }
-    return { ok: true, email: data.user?.email || cleanEmail };
+    return {
+      ok: true,
+      email: data.user?.email || cleanEmail,
+      userId: data.user?.id,
+    };
   } catch (err: any) {
     return {
       ok: false,
       error: err?.message || 'No se pudo conectar con Supabase Auth.',
     };
+  }
+}
+
+export async function getCurrentSupabaseUser(): Promise<{
+  id: string;
+  email: string;
+} | null> {
+  try {
+    const { data } = await supabase.auth.getUser();
+    if (!data?.user) return null;
+    return {
+      id: data.user.id,
+      email: (data.user.email || '').toLowerCase(),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -62,10 +253,105 @@ export async function hasActiveSupabaseAuthSession(): Promise<boolean> {
   }
 }
 
+export async function getCachedCoupleLink(): Promise<CoupleLinkRecord | null> {
+  try {
+    const raw = await AsyncStorage.getItem(COUPLE_LINK_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as CoupleLinkRecord) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function cacheCoupleLink(link: CoupleLinkRecord | null): Promise<void> {
+  try {
+    if (link) {
+      await AsyncStorage.setItem(COUPLE_LINK_CACHE_KEY, JSON.stringify(link));
+    } else {
+      await AsyncStorage.removeItem(COUPLE_LINK_CACHE_KEY);
+    }
+  } catch {}
+}
+
+export async function getMyCoupleLink(): Promise<CoupleLinkResult> {
+  try {
+    const { data, error } = await supabase.rpc('get_my_couple_link');
+    if (error) {
+      const cached = await getCachedCoupleLink();
+      return { ok: false, link: cached, error: error.message };
+    }
+    const row = Array.isArray(data) ? (data[0] as CoupleLinkRecord | undefined) : (data as CoupleLinkRecord | null);
+    const link = row ?? null;
+    await cacheCoupleLink(link);
+    return { ok: true, link };
+  } catch (err: any) {
+    const cached = await getCachedCoupleLink();
+    return {
+      ok: false,
+      link: cached,
+      error: err?.message || 'No se pudo consultar el estado de conexión.',
+    };
+  }
+}
+
+export async function createCoupleInviteCode(profile: UserProfile): Promise<CoupleLinkResult> {
+  try {
+    const { data, error } = await supabase.rpc('create_couple_invite', {
+      p_role: profile,
+    });
+    if (error || !data) {
+      return {
+        ok: false,
+        error:
+          error?.message ||
+          'No se pudo generar el código. Verifica que la migración couple_links esté aplicada en Supabase.',
+      };
+    }
+    const link = (Array.isArray(data) ? data[0] : data) as CoupleLinkRecord;
+    await cacheCoupleLink(link);
+    return { ok: true, link };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Error generando el código de conexión.',
+    };
+  }
+}
+
+export async function joinCoupleWithInviteCode(
+  inviteCode: string,
+  profile: UserProfile,
+): Promise<CoupleLinkResult> {
+  const formatted = formatCoupleInviteCode(inviteCode);
+  if (!formatted) {
+    return { ok: false, error: 'Ingresa el código de conexión de tu pareja.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('join_couple_with_code', {
+      p_invite_code: formatted,
+      p_role: profile,
+    });
+    if (error || !data) {
+      return {
+        ok: false,
+        error: error?.message || 'No se pudo conectar con ese código.',
+      };
+    }
+    const link = (Array.isArray(data) ? data[0] : data) as CoupleLinkRecord;
+    await cacheCoupleLink(link);
+    return { ok: true, link };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Error conectando cuentas.',
+    };
+  }
+}
+
 export async function signOutCoupleSupabaseAuth(): Promise<void> {
   try {
     await supabase.auth.signOut();
   } catch {
     // Ignorar errores de red al cerrar sesión
   }
+  await cacheCoupleLink(null);
 }

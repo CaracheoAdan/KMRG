@@ -20,12 +20,22 @@ CREATE OR REPLACE FUNCTION public.is_kmrg_partner()
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
+SECURITY DEFINER
+SET search_path = public
 AS $$
   SELECT
     auth.role() = 'authenticated'
-    AND lower(coalesce(auth.jwt() ->> 'email', '')) IN (
-      'javier@tu-correo.com',
-      'karla@tu-correo.com'
+    AND (
+      EXISTS (
+        SELECT 1
+        FROM public.couple_links
+        WHERE javier_user_id = auth.uid()
+           OR karla_user_id = auth.uid()
+      )
+      OR lower(coalesce(auth.jwt() ->> 'email', '')) IN (
+        'javier@tu-correo.com',
+        'karla@tu-correo.com'
+      )
     );
 $$;
 

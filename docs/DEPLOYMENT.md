@@ -17,6 +17,13 @@ Ejecuta los scripts SQL en el **SQL Editor** de tu proyecto de Supabase en el si
 7. `supabase/migrations/20261119_fix_instant_push_trigger.sql` (fija `search_path`, enruta `messages` por `recipient` y agrega trigger en `milestones`).
 8. `supabase/migrations/20261202_indexes_and_push_tokens.sql` (limpieza de índices redundantes e índices de consulta).
 9. `supabase/migrations/20261209_security_and_push_fixes.sql` (RLS acotado en `couple_states`, deduplicación de políticas en `kmrg-media`, deduplicación en `push_log` para cartas del mismo día y warnings en trigger).
+10. `supabase/migrations/20261209_couple_pairing_auth.sql` (tabla `couple_links` y funciones RPC para conectar las dos cuentas con código `KMRG-XXXX` sin perder datos).
+
+### Configurar Correo OTP de 6 Dígitos en Supabase Auth
+Para que al registrarse llegue un **código de 6 dígitos** en vez de solo un enlace:
+1. Ve a **Supabase Dashboard → Authentication → Email Templates → Confirm signup**.
+2. Asegúrate de incluir `{{ .Token }}` en el cuerpo del correo (ejemplo: `Tu código de verificación de KMRG es: {{ .Token }}`).
+3. En **Authentication → Providers → Email**, deja activado **Confirm email**.
 
 ### Plantillas Opcionales de Supabase Auth Estricto (`supabase/templates/`)
 > **Importante**: Estas plantillas viven en `supabase/templates/` para que no se ejecuten por error con `supabase db push` mientras tengan correos de ejemplo.

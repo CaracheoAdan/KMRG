@@ -7,6 +7,10 @@ import {
   isEncryptedBackupEnvelope,
 } from '../src/services/feature/backupCrypto';
 import {
+  formatCoupleInviteCode,
+  isSupabaseAuthEnabled,
+} from '../src/services/SupabaseAuthService';
+import {
   enqueueSyncMutation,
   flushSyncOutbox,
   getSyncOutbox,
@@ -371,5 +375,28 @@ describe('Nuevas funcionalidades, seguridad y resiliencia offline', () => {
 
     // Limpiar la cola para dejar el entorno limpio
     await removeSyncMutation('sync_home_state');
+  });
+
+  it('Autenticación por correo y código de pareja: normaliza códigos KMRG-XXXX y habilita Auth por defecto', () => {
+    assert.equal(formatCoupleInviteCode('4829'), 'KMRG-4829');
+    assert.equal(formatCoupleInviteCode('kmrg4829'), 'KMRG-4829');
+    assert.equal(formatCoupleInviteCode('  kmrg-9012  '), 'KMRG-9012');
+    assert.equal(formatCoupleInviteCode(''), '');
+
+    const prev = process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH;
+    try {
+      delete process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH;
+      assert.equal(isSupabaseAuthEnabled(), true);
+      process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH = 'false';
+      assert.equal(isSupabaseAuthEnabled(), false);
+      process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH = 'true';
+      assert.equal(isSupabaseAuthEnabled(), true);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH;
+      } else {
+        process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH = prev;
+      }
+    }
   });
 });
