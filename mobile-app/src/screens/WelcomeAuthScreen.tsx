@@ -26,13 +26,13 @@ import {
   CoupleLinkRecord,
   createCoupleInviteCode,
   formatCoupleInviteCode,
-  getConfiguredEmailForProfile,
+  getCurrentSupabaseUser,
   getMyCoupleLink,
   isSupabaseAuthEnabled,
   joinCoupleWithInviteCode,
   resendSignupOtpCode,
+  resolveCoupleRole,
   signInCoupleWithSupabaseAuth,
-  signOutCoupleSupabaseAuth,
   signUpCoupleWithEmail,
 } from '../services/SupabaseAuthService';
 import { useProfile } from '../contexts/ProfileContext';
@@ -53,24 +53,31 @@ type AuthStep = 'credentials' | 'verify_email' | 'pair_couple';
 export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfile) => void }> = ({
   onAuthenticated,
 }) => {
-  const { getDisplayName, getAvatarUri } = useProfile();
-  const { colors, isDark } = useTheme();
+  const { getDisplayName, getAvatarUri, saveProfileSettings } = useProfile();
+  const { colors, isDark, primaryColor } = useTheme();
+  const supabaseAuthMode = isSupabaseAuthEnabled();
+
+  // Solo usado en modo PIN local (legacy) o resuelto automáticamente tras auth
   const [selectedRole, setSelectedRole] = useState<UserProfile | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [authStep, setAuthStep] = useState<AuthStep>('credentials');
-  const [pin, setPin] = useState('');
+  const [displayNameInput, setDisplayNameInput] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [pin, setPin] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [coupleLink, setCoupleLink] = useState<CoupleLinkRecord | null>(null);
   const [partnerCodeInput, setPartnerCodeInput] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [pinError, setPinError] = useState(false);
-  const supabaseAuthMode = isSupabaseAuthEnabled();
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutRemaining, setLockoutRemaining] = useState(0);
   const authScrollRef = useRef<any>(null);
+
+  const accentColor = primaryColor || '#9333ea';
 
   // Restaurar estado de bloqueo persistente al montar la pantalla
   useEffect(() => {
@@ -114,7 +121,64 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  // Capturar automáticamente el enlace de confirmación `kmrg://auth-callback` al tocar el correo
+  const scrollToFormBottom = () => {
+    setTimeout(() => {
+      authScrollRef.current?.scrollToEnd({ animated: true });
+    }, 220);
+  };
+
+  const applyCustomDisplayNameIfNeeded = async (role: UserProfile, explicitName?: string) => {
+    const cleanName = (explicitName || displayNameInput).trim();
+    if (!cleanName) return;
+    try {
+      await saveProfileSettings({
+        myRole: role,
+        myDisplayName: cleanName,
+      });
+    } catch {
+      // No bloquear acceso si falla la sincronización del nombre
+    }
+  };
+
+  const finalizeEnterApp = async (role: UserProfile, explicitName?: string) => {
+    await applyCustomDisplayNameIfNeeded(role, explicitName);
+    await setCurrentProfile(role);
+    onAuthenticated(role);
+  };
+
+  const completeSignInAndCheckPairing = async (explicitName?: string) => {
+    setFailedAttempts(0);
+    await AsyncStorage.multiRemove([LOCKOUT_UNTIL_KEY, FAILED_ATTEMPTS_KEY]);
+
+    const [supaUser, linkRes] = await Promise.all([
+      getCurrentSupabaseUser(),
+      getMyCoupleLink(),
+    ]);
+
+    const chosenName = (explicitName || displayNameInput || supaUser?.displayName || '').trim();
+    if (chosenName && !displayNameInput) {
+      setDisplayNameInput(chosenName);
+    }
+
+    const resolvedRole = resolveCoupleRole({
+      userId: supaUser?.id,
+      email: supaUser?.email || authEmail,
+      metadataRole: supaUser?.role,
+      displayName: chosenName,
+      link: linkRes.link ?? null,
+    });
+    setSelectedRole(resolvedRole);
+
+    if (linkRes.ok && linkRes.link?.status === 'connected') {
+      await finalizeEnterApp(resolvedRole, chosenName);
+      return;
+    }
+
+    setCoupleLink(linkRes.link ?? null);
+    setAuthStep('pair_couple');
+  };
+
+  // Capturar automáticamente el enlace de confirmación `kmrg://auth-callback`
   useEffect(() => {
     if (!supabaseAuthMode) return;
     const handleIncomingUrl = async (url?: string | null) => {
@@ -126,10 +190,8 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
         Alert.alert('Enlace no válido', res.error || 'Solicita un nuevo correo de confirmación.');
         return;
       }
-      const roleToUse: UserProfile = selectedRole || 'Javier';
-      if (!selectedRole) setSelectedRole(roleToUse);
       Alert.alert('¡Correo confirmado! 💖', 'Tu cuenta quedó verificada.');
-      await completeSignInAndCheckPairing(roleToUse);
+      await completeSignInAndCheckPairing();
     };
 
     void Linking.getInitialURL().then((url) => handleIncomingUrl(url));
@@ -137,22 +199,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
       void handleIncomingUrl(event.url);
     });
     return () => sub.remove();
-  }, [supabaseAuthMode, selectedRole]);
-
-  const roleAccent = selectedRole === 'Karla' ? '#9333ea' : '#0284c7';
-
-  const handleSelectRole = (role: UserProfile) => {
-    setSelectedRole(role);
-    setPin('');
-    setPinError(false);
-    setAuthStep('credentials');
-    if (supabaseAuthMode) {
-      const configured = getConfiguredEmailForProfile(role);
-      if (configured) setAuthEmail(configured);
-      setAuthPassword('');
-      setConfirmPassword('');
-    }
-  };
+  }, [supabaseAuthMode]);
 
   const registerFailedAttempt = async (title: string, message: string) => {
     const nextAttempts = failedAttempts + 1;
@@ -176,23 +223,8 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }
   };
 
-  const completeSignInAndCheckPairing = async (role: UserProfile) => {
-    setFailedAttempts(0);
-    await AsyncStorage.multiRemove([LOCKOUT_UNTIL_KEY, FAILED_ATTEMPTS_KEY]);
-
-    const linkRes = await getMyCoupleLink();
-    if (linkRes.ok && linkRes.link?.status === 'connected') {
-      await setCurrentProfile(role);
-      onAuthenticated(role);
-      return;
-    }
-
-    setCoupleLink(linkRes.link ?? null);
-    setAuthStep('pair_couple');
-  };
-
   const handleConfirmCredentials = async () => {
-    if (!selectedRole || authBusy) return;
+    if (authBusy) return;
 
     if (lockoutRemaining > 0) {
       Alert.alert(
@@ -203,10 +235,14 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }
 
     if (supabaseAuthMode) {
-      const expectedEmail = getConfiguredEmailForProfile(selectedRole);
       const cleanEmail = authEmail.trim().toLowerCase();
+      const cleanName = displayNameInput.trim();
 
       if (authMode === 'register') {
+        if (!cleanName || cleanName.length < 2) {
+          Alert.alert('Tu nombre', 'Escribe el nombre con el que quieres aparecer en la app.');
+          return;
+        }
         if (!cleanEmail || !cleanEmail.includes('@')) {
           Alert.alert('Correo inválido', 'Ingresa un correo electrónico válido.');
           return;
@@ -219,16 +255,14 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
           Alert.alert('Contraseñas distintas', 'Las contraseñas no coinciden.');
           return;
         }
-        if (expectedEmail && cleanEmail !== expectedEmail) {
-          Alert.alert(
-            'Correo no coincide',
-            `Este perfil está configurado para el correo de ${selectedRole}.`
-          );
-          return;
-        }
+
+        const initialRole = resolveCoupleRole({
+          email: cleanEmail,
+          displayName: cleanName,
+        });
 
         setAuthBusy(true);
-        const res = await signUpCoupleWithEmail(cleanEmail, authPassword, selectedRole);
+        const res = await signUpCoupleWithEmail(cleanEmail, authPassword, initialRole, cleanName);
         setAuthBusy(false);
 
         if (!res.ok) {
@@ -246,11 +280,11 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
           return;
         }
 
-        await completeSignInAndCheckPairing(selectedRole);
+        await completeSignInAndCheckPairing(cleanName);
         return;
       }
 
-      // Modo Iniciar sesión
+      // Modo Iniciar sesión (directo con correo y contraseña, sin elegir perfil)
       setAuthBusy(true);
       const res = await signInCoupleWithSupabaseAuth(cleanEmail, authPassword);
       setAuthBusy(false);
@@ -271,21 +305,12 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
         return;
       }
 
-      const signedInEmail = (res.email || cleanEmail).trim().toLowerCase();
-      if (expectedEmail && signedInEmail !== expectedEmail) {
-        await signOutCoupleSupabaseAuth();
-        await registerFailedAttempt(
-          'Cuenta no coincide con el perfil',
-          `El correo ingresado no corresponde al perfil de ${selectedRole}`
-        );
-        return;
-      }
-
-      await completeSignInAndCheckPairing(selectedRole);
+      await completeSignInAndCheckPairing();
       return;
     }
 
     // Modo PIN local (solo cuando EXPO_PUBLIC_ENABLE_SUPABASE_AUTH=false)
+    if (!selectedRole) return;
     if (pin.trim() !== COUPLE_ACCESS_PIN) {
       await registerFailedAttempt(
         'Código incorrecto',
@@ -301,7 +326,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   };
 
   const handleCheckEmailConfirmed = async () => {
-    if (!selectedRole || authBusy) return;
+    if (authBusy) return;
     setAuthBusy(true);
     const res = await signInCoupleWithSupabaseAuth(authEmail, authPassword);
     setAuthBusy(false);
@@ -315,7 +340,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
       return;
     }
     Alert.alert('¡Correo verificado! 💖', 'Tu cuenta ya está activa.');
-    await completeSignInAndCheckPairing(selectedRole);
+    await completeSignInAndCheckPairing();
   };
 
   const handleResendVerificationEmail = async () => {
@@ -332,9 +357,10 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   };
 
   const handleGenerateInvite = async () => {
-    if (!selectedRole || authBusy) return;
+    if (authBusy) return;
+    const roleForInvite: UserProfile = selectedRole || 'Javier';
     setAuthBusy(true);
-    const res = await createCoupleInviteCode(selectedRole);
+    const res = await createCoupleInviteCode(roleForInvite);
     setAuthBusy(false);
     if (!res.ok || !res.link) {
       Alert.alert('No se pudo generar el código', res.error || 'Intenta de nuevo.');
@@ -353,38 +379,53 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   };
 
   const handleJoinWithCode = async () => {
-    if (!selectedRole || authBusy) return;
+    if (authBusy) return;
     const formatted = formatCoupleInviteCode(partnerCodeInput);
     if (!formatted) {
       Alert.alert('Código vacío', 'Ingresa el código KMRG-XXXX que te compartió tu pareja.');
       return;
     }
     setAuthBusy(true);
-    const res = await joinCoupleWithInviteCode(formatted, selectedRole);
+    const res = await joinCoupleWithInviteCode(formatted, 'auto');
     setAuthBusy(false);
     if (!res.ok || !res.link) {
       Alert.alert('No se pudo conectar', res.error || 'Verifica el código con tu pareja.');
       return;
     }
     setCoupleLink(res.link);
+    const supaUser = await getCurrentSupabaseUser();
+    const resolvedRole = resolveCoupleRole({
+      userId: supaUser?.id,
+      email: supaUser?.email || authEmail,
+      metadataRole: supaUser?.role,
+      displayName: displayNameInput || supaUser?.displayName,
+      link: res.link,
+    });
+    setSelectedRole(resolvedRole);
+
     if (res.link.status === 'connected') {
-      Alert.alert('¡Conectados! 💖', 'Sus cuentas ya están vinculadas. Todos sus datos siguen intactos.');
-      await setCurrentProfile(selectedRole);
-      onAuthenticated(selectedRole);
+      Alert.alert('¡Conectados! 💖', 'Sus cuentas ya están vinculadas y sus datos siguen intactos.');
+      await finalizeEnterApp(resolvedRole, displayNameInput || supaUser?.displayName);
     }
   };
 
   const handleCheckConnectionStatus = async () => {
-    if (!selectedRole || authBusy) return;
+    if (authBusy) return;
     setAuthBusy(true);
-    const res = await getMyCoupleLink();
+    const [supaUser, res] = await Promise.all([getCurrentSupabaseUser(), getMyCoupleLink()]);
     setAuthBusy(false);
     if (res.link) {
       setCoupleLink(res.link);
       if (res.link.status === 'connected') {
+        const resolvedRole = resolveCoupleRole({
+          userId: supaUser?.id,
+          email: supaUser?.email || authEmail,
+          metadataRole: supaUser?.role,
+          displayName: displayNameInput || supaUser?.displayName,
+          link: res.link,
+        });
         Alert.alert('¡Ya están conectados! 💖', 'Tu pareja ya ingresó el código.');
-        await setCurrentProfile(selectedRole);
-        onAuthenticated(selectedRole);
+        await finalizeEnterApp(resolvedRole, displayNameInput || supaUser?.displayName);
         return;
       }
     }
@@ -392,9 +433,17 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
   };
 
   const handleEnterAppNow = async () => {
-    if (!selectedRole) return;
-    await setCurrentProfile(selectedRole);
-    onAuthenticated(selectedRole);
+    const supaUser = await getCurrentSupabaseUser();
+    const resolvedRole =
+      selectedRole ||
+      resolveCoupleRole({
+        userId: supaUser?.id,
+        email: supaUser?.email || authEmail,
+        metadataRole: supaUser?.role,
+        displayName: displayNameInput || supaUser?.displayName,
+        link: coupleLink,
+      });
+    await finalizeEnterApp(resolvedRole, displayNameInput || supaUser?.displayName);
   };
 
   return (
@@ -435,14 +484,18 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
             backgroundColor: isDark ? 'rgba(56, 189, 248, 0.12)' : 'rgba(147, 51, 234, 0.09)',
           }}
         />
+
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 28}
           style={{ flex: 1 }}
         >
           <ScrollView
             ref={authScrollRef}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            automaticallyAdjustKeyboardInsets
           >
             {/* Encabezado */}
             <View style={styles.header}>
@@ -452,16 +505,21 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
               </View>
               <Text style={[styles.title, { color: colors.text }]}>Nuestra Historia</Text>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                Un espacio privado e íntimo para nosotros dos. Selecciona tu perfil para iniciar sesión o crear tu cuenta.
+                {supabaseAuthMode
+                  ? 'Inicia sesión con tu cuenta o crea una nueva para entrar a su espacio privado.'
+                  : 'Un espacio privado e íntimo para nosotros dos. Selecciona tu perfil para vincular este dispositivo.'}
               </Text>
             </View>
 
-            {/* Selector de Perfil */}
-            {authStep === 'credentials' && (
+            {/* Selector de Perfil SOLO si el modo Auth por correo está desactivado (PIN local legacy) */}
+            {!supabaseAuthMode && authStep === 'credentials' && (
               <View style={styles.heartsRow}>
-                {/* Perfil: Javier */}
                 <TouchableOpacity
-                  onPress={() => handleSelectRole('Javier')}
+                  onPress={() => {
+                    setSelectedRole('Javier');
+                    setPin('');
+                    setPinError(false);
+                  }}
                   style={[
                     styles.heartCard,
                     { backgroundColor: colors.surface, borderColor: colors.border },
@@ -475,27 +533,20 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                 >
                   <View style={[styles.heartCircle, { backgroundColor: isDark ? 'rgba(2, 132, 199, 0.25)' : '#e0f2fe', overflow: 'hidden' }]}>
                     {getAvatarUri('Javier') ? (
-                      <Image
-                        source={{ uri: getAvatarUri('Javier')! }}
-                        style={{ width: '100%', height: '100%', borderRadius: 48 }}
-                      />
+                      <Image source={{ uri: getAvatarUri('Javier')! }} style={{ width: '100%', height: '100%', borderRadius: 48 }} />
                     ) : (
-                      <Ionicons
-                        name="heart"
-                        size={42}
-                        color={selectedRole === 'Javier' ? '#0284c7' : '#38bdf8'}
-                      />
+                      <Ionicons name="heart" size={42} color={selectedRole === 'Javier' ? '#0284c7' : '#38bdf8'} />
                     )}
                   </View>
-                  <Text style={[styles.roleName, { color: colors.text }, selectedRole === 'Javier' && styles.roleNameActiveBlue]}>
-                    {getDisplayName('Javier')}
-                  </Text>
-                  <Text style={[styles.roleSubtext, { color: colors.textMuted }]}>Perfil de Él</Text>
+                  <Text style={[styles.roleName, { color: colors.text }]}>{getDisplayName('Javier')}</Text>
                 </TouchableOpacity>
 
-                {/* Perfil: Karla */}
                 <TouchableOpacity
-                  onPress={() => handleSelectRole('Karla')}
+                  onPress={() => {
+                    setSelectedRole('Karla');
+                    setPin('');
+                    setPinError(false);
+                  }}
                   style={[
                     styles.heartCard,
                     { backgroundColor: colors.surface, borderColor: colors.border },
@@ -509,44 +560,19 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                 >
                   <View style={[styles.heartCircle, { backgroundColor: isDark ? 'rgba(147, 51, 234, 0.25)' : '#f3e8ff', overflow: 'hidden' }]}>
                     {getAvatarUri('Karla') ? (
-                      <Image
-                        source={{ uri: getAvatarUri('Karla')! }}
-                        style={{ width: '100%', height: '100%', borderRadius: 48 }}
-                      />
+                      <Image source={{ uri: getAvatarUri('Karla')! }} style={{ width: '100%', height: '100%', borderRadius: 48 }} />
                     ) : (
-                      <Ionicons
-                        name="heart"
-                        size={42}
-                        color={selectedRole === 'Karla' ? '#9333ea' : '#c084fc'}
-                      />
+                      <Ionicons name="heart" size={42} color={selectedRole === 'Karla' ? '#9333ea' : '#c084fc'} />
                     )}
                   </View>
-                  <Text
-                    style={[
-                      styles.roleName,
-                      { color: colors.text },
-                      selectedRole === 'Karla' && styles.roleNameActivePurple,
-                    ]}
-                  >
-                    {getDisplayName('Karla')}
-                  </Text>
-                  <Text style={[styles.roleSubtext, { color: colors.textMuted }]}>Perfil de Ella</Text>
+                  <Text style={[styles.roleName, { color: colors.text }]}>{getDisplayName('Karla')}</Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            {/* PASO 1: Credenciales (Login / Registro con correo o PIN local) */}
-            {selectedRole && authStep === 'credentials' && (
+            {/* PASO 1: Credenciales (Directo sin elegir perfil en modo Supabase Auth) */}
+            {authStep === 'credentials' && (supabaseAuthMode || selectedRole) && (
               <View style={[styles.pinCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <View style={styles.pinHeader}>
-                  <Ionicons name="lock-closed" size={18} color={colors.primary} />
-                  <Text style={[styles.pinTitle, { color: colors.text }]}>
-                    {selectedRole === 'Karla'
-                      ? `Bienvenida, ${getDisplayName('Karla')}`
-                      : `Bienvenido, ${getDisplayName('Javier')}`}
-                  </Text>
-                </View>
-
                 {supabaseAuthMode ? (
                   <>
                     {/* Selector Iniciar sesión / Crear cuenta */}
@@ -558,7 +584,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                         }}
                         style={[
                           styles.modeTab,
-                          authMode === 'login' && { backgroundColor: roleAccent },
+                          authMode === 'login' && { backgroundColor: accentColor },
                         ]}
                       >
                         <Text
@@ -577,7 +603,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                         }}
                         style={[
                           styles.modeTab,
-                          authMode === 'register' && { backgroundColor: roleAccent },
+                          authMode === 'register' && { backgroundColor: accentColor },
                         ]}
                       >
                         <Text
@@ -593,80 +619,113 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
 
                     <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
                       {authMode === 'register'
-                        ? 'Registra tu correo: te enviaremos un enlace para confirmarlo. Tus datos guardados se conservarán intactos.'
-                        : 'Inicia sesión con tu correo verificado para sincronizar este teléfono:'}
+                        ? 'Elige cómo quieres aparecer en la app y registra tu correo. Tus datos actuales se conservarán intactos.'
+                        : 'Inicia sesión con tu correo y contraseña:'}
                     </Text>
 
-                    <TextInput
-                      value={authEmail}
-                      onChangeText={(val) => {
-                        setAuthEmail(val);
-                        setPinError(false);
-                      }}
-                      placeholder="correo@ejemplo.com"
-                      placeholderTextColor={colors.textMuted}
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                      autoComplete="email"
-                      editable={!authBusy && lockoutRemaining === 0}
-                      style={[
-                        styles.pinInput,
-                        styles.emailInput,
-                        {
-                          backgroundColor: colors.surfaceAlt,
-                          borderColor: colors.border,
-                          color: colors.text,
-                        },
-                      ]}
-                    />
-
-                    <TextInput
-                      value={authPassword}
-                      onChangeText={(val) => {
-                        setAuthPassword(val);
-                        setPinError(false);
-                      }}
-                      onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                      placeholder="Contraseña (mín. 6 caracteres)"
-                      placeholderTextColor={colors.textMuted}
-                      secureTextEntry
-                      autoCapitalize="none"
-                      editable={!authBusy && lockoutRemaining === 0}
-                      style={[
-                        styles.pinInput,
-                        styles.emailInput,
-                        {
-                          backgroundColor: colors.surfaceAlt,
-                          borderColor: colors.border,
-                          color: colors.text,
-                        },
-                        pinError && styles.pinInputError,
-                      ]}
-                    />
-
+                    {/* Nombre de usuario visible (en Crear cuenta) */}
                     {authMode === 'register' && (
+                      <View style={[styles.inputWrapper, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+                        <Ionicons name="person-outline" size={18} color={colors.textMuted} />
+                        <TextInput
+                          value={displayNameInput}
+                          onChangeText={setDisplayNameInput}
+                          onFocus={scrollToFormBottom}
+                          placeholder="Tu nombre (ej. Javier, Karlita...)"
+                          placeholderTextColor={colors.textMuted}
+                          autoCapitalize="words"
+                          maxLength={32}
+                          editable={!authBusy && lockoutRemaining === 0}
+                          style={[styles.fieldInput, { color: colors.text }]}
+                        />
+                      </View>
+                    )}
+
+                    {/* Correo */}
+                    <View style={[styles.inputWrapper, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+                      <Ionicons name="mail-outline" size={18} color={colors.textMuted} />
                       <TextInput
-                        value={confirmPassword}
+                        value={authEmail}
                         onChangeText={(val) => {
-                          setConfirmPassword(val);
+                          setAuthEmail(val);
                           setPinError(false);
                         }}
-                        onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                        placeholder="Confirmar contraseña"
+                        onFocus={scrollToFormBottom}
+                        placeholder="correo@ejemplo.com"
                         placeholderTextColor={colors.textMuted}
-                        secureTextEntry
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoComplete="email"
+                        editable={!authBusy && lockoutRemaining === 0}
+                        style={[styles.fieldInput, { color: colors.text }]}
+                      />
+                    </View>
+
+                    {/* Contraseña con botón de ojo */}
+                    <View
+                      style={[
+                        styles.inputWrapper,
+                        { backgroundColor: colors.surfaceAlt, borderColor: pinError ? '#ef4444' : colors.border },
+                      ]}
+                    >
+                      <Ionicons name="lock-closed" size={18} color={colors.textMuted} />
+                      <TextInput
+                        value={authPassword}
+                        onChangeText={(val) => {
+                          setAuthPassword(val);
+                          setPinError(false);
+                        }}
+                        onFocus={scrollToFormBottom}
+                        placeholder="Contraseña (mín. 6 caracteres)"
+                        placeholderTextColor={colors.textMuted}
+                        secureTextEntry={!showPassword}
                         autoCapitalize="none"
                         editable={!authBusy && lockoutRemaining === 0}
-                        style={[
-                          styles.pinInput,
-                          styles.emailInput,
-                          {
-                            backgroundColor: colors.surfaceAlt,
-                            borderColor: colors.border,
-                            color: colors.text,
-                          },
-                        ]}
+                        style={[styles.fieldInput, { color: colors.text }]}
                       />
+                      <TouchableOpacity
+                        onPress={() => setShowPassword((prev) => !prev)}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        accessibilityLabel={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                      >
+                        <Ionicons
+                          name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                          size={20}
+                          color={colors.textSecondary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Confirmar contraseña con botón de ojo */}
+                    {authMode === 'register' && (
+                      <View style={[styles.inputWrapper, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+                        <Ionicons name="lock-closed" size={18} color={colors.textMuted} />
+                        <TextInput
+                          value={confirmPassword}
+                          onChangeText={(val) => {
+                            setConfirmPassword(val);
+                            setPinError(false);
+                          }}
+                          onFocus={scrollToFormBottom}
+                          placeholder="Confirmar contraseña"
+                          placeholderTextColor={colors.textMuted}
+                          secureTextEntry={!showConfirmPassword}
+                          autoCapitalize="none"
+                          editable={!authBusy && lockoutRemaining === 0}
+                          style={[styles.fieldInput, { color: colors.text }]}
+                        />
+                        <TouchableOpacity
+                          onPress={() => setShowConfirmPassword((prev) => !prev)}
+                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                          accessibilityLabel={showConfirmPassword ? 'Ocultar confirmación' : 'Ver confirmación'}
+                        >
+                          <Ionicons
+                            name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                            size={20}
+                            color={colors.textSecondary}
+                          />
+                        </TouchableOpacity>
+                      </View>
                     )}
                   </>
                 ) : (
@@ -680,7 +739,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                         setPin(val.replace(/[^0-9]/g, ''));
                         setPinError(false);
                       }}
-                      onFocus={() => setTimeout(() => authScrollRef.current?.scrollToEnd({ animated: true }), 180)}
+                      onFocus={scrollToFormBottom}
                       placeholder="••••"
                       placeholderTextColor={colors.textMuted}
                       secureTextEntry
@@ -704,7 +763,8 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                     styles.confirmButton,
                     {
                       backgroundColor:
-                        lockoutRemaining > 0 || authBusy ? '#adb5bd' : roleAccent,
+                        lockoutRemaining > 0 || authBusy ? '#adb5bd' : accentColor,
+                      marginTop: 4,
                     },
                   ]}
                   activeOpacity={0.85}
@@ -725,17 +785,17 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                       ? 'Procesando...'
                       : supabaseAuthMode && authMode === 'register'
                       ? 'Crear cuenta y enviar enlace'
-                      : 'Entrar a Nuestro Espacio'}
+                      : 'Iniciar sesión'}
                   </Text>
                 </TouchableOpacity>
               </View>
             )}
 
             {/* PASO 2: Confirmación por enlace de correo */}
-            {selectedRole && authStep === 'verify_email' && (
+            {authStep === 'verify_email' && (
               <View style={[styles.pinCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.pinHeader}>
-                  <Ionicons name="mail-outline" size={18} color={roleAccent} />
+                  <Ionicons name="mail-outline" size={18} color={accentColor} />
                   <Text style={[styles.pinTitle, { color: colors.text }]}>Confirma tu correo</Text>
                 </View>
                 <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
@@ -750,7 +810,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                   disabled={authBusy}
                   style={[
                     styles.confirmButton,
-                    { backgroundColor: authBusy ? '#adb5bd' : roleAccent },
+                    { backgroundColor: authBusy ? '#adb5bd' : accentColor },
                   ]}
                   activeOpacity={0.85}
                 >
@@ -770,7 +830,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                     disabled={resendCooldown > 0 || authBusy}
                     style={styles.linkButton}
                   >
-                    <Text style={[styles.linkButtonText, { color: resendCooldown > 0 ? colors.textMuted : roleAccent }]}>
+                    <Text style={[styles.linkButtonText, { color: resendCooldown > 0 ? colors.textMuted : accentColor }]}>
                       {resendCooldown > 0
                         ? `Reenviar en ${resendCooldown}s`
                         : 'Reenviar correo'}
@@ -791,23 +851,23 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
             )}
 
             {/* PASO 3: Emparejamiento de cuentas con código KMRG-XXXX */}
-            {selectedRole && authStep === 'pair_couple' && (
+            {authStep === 'pair_couple' && (
               <View style={[styles.pinCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.pinHeader}>
-                  <Ionicons name="heart" size={18} color={roleAccent} />
-                  <Text style={[styles.pinTitle, { color: colors.text }]}>Conectar sus dos cuentas</Text>
+                  <Ionicons name="heart" size={18} color={accentColor} />
+                  <Text style={[styles.pinTitle, { color: colors.text }]}>Conectar con tu pareja</Text>
                 </View>
                 <Text style={[styles.pinSubtitle, { color: colors.textSecondary }]}>
-                  Para que ambos vean que están conectados, uno genera el código y el otro lo ingresa. Todos sus recuerdos y cartas actuales siguen intactos.
+                  Uno genera el código y la otra persona lo ingresa para vincular sus dos cuentas. Todo lo que ya tienen guardado sigue intacto.
                 </Text>
 
                 {/* Opción A: Generar / compartir código */}
                 {coupleLink?.invite_code ? (
-                  <View style={[styles.codeBox, { backgroundColor: colors.surfaceAlt, borderColor: roleAccent }]}>
+                  <View style={[styles.codeBox, { backgroundColor: colors.surfaceAlt, borderColor: accentColor }]}>
                     <Text style={[styles.codeBoxLabel, { color: colors.textMuted }]}>
                       TU CÓDIGO DE CONEXIÓN
                     </Text>
-                    <Text style={[styles.codeBoxValue, { color: roleAccent }]}>
+                    <Text style={[styles.codeBoxValue, { color: accentColor }]}>
                       {coupleLink.invite_code}
                     </Text>
                     <Text style={[styles.codeBoxHint, { color: colors.textSecondary }]}>
@@ -816,7 +876,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                     <View style={styles.codeActionsRow}>
                       <TouchableOpacity
                         onPress={() => void handleShareInvite()}
-                        style={[styles.smallButton, { backgroundColor: roleAccent }]}
+                        style={[styles.smallButton, { backgroundColor: accentColor }]}
                       >
                         <Ionicons name="share-social" size={15} color="#ffffff" />
                         <Text style={styles.smallButtonText}>Compartir</Text>
@@ -834,7 +894,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                   <TouchableOpacity
                     onPress={() => void handleGenerateInvite()}
                     disabled={authBusy}
-                    style={[styles.confirmButton, { backgroundColor: roleAccent, marginBottom: 14 }]}
+                    style={[styles.confirmButton, { backgroundColor: accentColor, marginBottom: 14 }]}
                     activeOpacity={0.85}
                   >
                     <Ionicons name="heart" size={18} color="#ffffff" />
@@ -853,6 +913,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
                 <TextInput
                   value={partnerCodeInput}
                   onChangeText={setPartnerCodeInput}
+                  onFocus={scrollToFormBottom}
                   placeholder="KMRG-1234"
                   placeholderTextColor={colors.textMuted}
                   autoCapitalize="characters"
@@ -900,7 +961,7 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
             {/* Pie informativo */}
             <View style={styles.footer}>
               <Text style={[styles.footerNote, { color: colors.textMuted }]}>
-                Conexión protegida con verificación por correo. Tus recuerdos, cartas y juegos se mantienen intactos.
+                Conexión protegida. Tus recuerdos, cartas y juegos se mantienen intactos.
               </Text>
             </View>
           </ScrollView>
@@ -916,13 +977,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
   },
   scrollContent: {
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 180,
     flexGrow: 1,
-    justifyContent: 'center',
   },
   header: {
     alignItems: 'center',
-    marginBottom: 28,
+    marginBottom: 24,
   },
   logoBadge: {
     flexDirection: 'row',
@@ -955,7 +1017,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
     maxWidth: 300,
-    lineHeight: 21,
+    lineHeight: 20,
   },
   heartsRow: {
     flexDirection: 'row',
@@ -968,43 +1030,26 @@ const styles = StyleSheet.create({
     maxWidth: 155,
     backgroundColor: '#ffffff',
     borderRadius: 24,
-    paddingVertical: 22,
+    paddingVertical: 20,
     paddingHorizontal: 12,
     alignItems: 'center',
     borderWidth: 2,
     borderColor: '#f1f3f5',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
     elevation: 3,
   },
   heartCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   roleName: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     color: COLORS.textPrimary,
     fontFamily: FONTS.serif,
-  },
-  roleNameActiveBlue: {
-    color: '#0284c7',
-  },
-  roleNameActivePurple: {
-    color: '#9333ea',
-  },
-  roleSubtext: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    fontFamily: FONTS.sans,
-    marginTop: 3,
-    fontWeight: '600',
   },
   pinCard: {
     backgroundColor: '#ffffff',
@@ -1017,7 +1062,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
-    marginTop: 8,
   },
   pinHeader: {
     flexDirection: 'row',
@@ -1036,11 +1080,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 4,
     borderWidth: 1,
-    marginBottom: 12,
+    marginBottom: 14,
   },
   modeTab: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 9,
     alignItems: 'center',
   },
@@ -1056,6 +1100,22 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     lineHeight: 18,
   },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    minHeight: 50,
+  },
+  fieldInput: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: FONTS.sans,
+    paddingVertical: 11,
+  },
   pinInput: {
     backgroundColor: '#f8f9fa',
     borderWidth: 1.5,
@@ -1070,12 +1130,6 @@ const styles = StyleSheet.create({
     letterSpacing: 6,
     fontWeight: '700',
     marginBottom: 12,
-  },
-  emailInput: {
-    fontSize: 15,
-    letterSpacing: 0,
-    fontWeight: '500',
-    textAlign: 'left',
   },
   pinInputError: {
     borderColor: '#ef4444',
@@ -1173,7 +1227,7 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.sans,
   },
   footer: {
-    marginTop: 28,
+    marginTop: 24,
     alignItems: 'center',
   },
   footerNote: {

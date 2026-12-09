@@ -84,12 +84,58 @@ function translateAuthError(message?: string): string {
 
 export const AUTH_CALLBACK_URL = 'kmrg://auth-callback';
 
+export function resolveCoupleRole(params: {
+  userId?: string | null;
+  email?: string | null;
+  metadataRole?: string | null;
+  displayName?: string | null;
+  link?: CoupleLinkRecord | null;
+}): UserProfile {
+  const { userId, email, metadataRole, displayName, link } = params;
+  const cleanEmail = (email || '').trim().toLowerCase();
+
+  // 1. Fuente de verdad: si ya está vinculado en couple_links, conservar exactamente su slot
+  if (link) {
+    if (
+      (userId && link.karla_user_id === userId) ||
+      (cleanEmail && (link.karla_email || '').toLowerCase() === cleanEmail)
+    ) {
+      return 'Karla';
+    }
+    if (
+      (userId && link.javier_user_id === userId) ||
+      (cleanEmail && (link.javier_email || '').toLowerCase() === cleanEmail)
+    ) {
+      return 'Javier';
+    }
+  }
+
+  // 2. Correos configurados por entorno (preserva historial existente)
+  const karlaEmail = getConfiguredEmailForProfile('Karla');
+  const javierEmail = getConfiguredEmailForProfile('Javier');
+  if (karlaEmail && cleanEmail === karlaEmail) return 'Karla';
+  if (javierEmail && cleanEmail === javierEmail) return 'Javier';
+
+  // 3. Metadato guardado en el usuario de Supabase Auth
+  if (metadataRole === 'Karla' || metadataRole === 'Ella') return 'Karla';
+  if (metadataRole === 'Javier') return 'Javier';
+
+  // 4. Heurística suave por nombre para preservar historial inicial de Karla/Javier
+  const cleanName = (displayName || '').trim().toLowerCase();
+  if (cleanName.startsWith('karl') || cleanName === 'ella') {
+    return 'Karla';
+  }
+  return 'Javier';
+}
+
 export async function signUpCoupleWithEmail(
   email: string,
   password: string,
   profile: UserProfile,
+  displayName?: string,
 ): Promise<SupabaseAuthResult> {
   const cleanEmail = email.trim().toLowerCase();
+  const cleanName = (displayName || '').trim();
   if (!cleanEmail || !cleanEmail.includes('@')) {
     return { ok: false, error: 'Ingresa un correo electrónico válido.' };
   }
@@ -103,7 +149,10 @@ export async function signUpCoupleWithEmail(
       password,
       options: {
         emailRedirectTo: AUTH_CALLBACK_URL,
-        data: { kmrg_role: profile },
+        data: {
+          kmrg_role: profile,
+          ...(cleanName ? { kmrg_display_name: cleanName } : {}),
+        },
       },
     });
     if (error) {
@@ -285,13 +334,29 @@ export async function signInCoupleWithSupabaseAuth(
 export async function getCurrentSupabaseUser(): Promise<{
   id: string;
   email: string;
+  displayName?: string;
+  role?: UserProfile;
 } | null> {
   try {
     const { data } = await supabase.auth.getUser();
     if (!data?.user) return null;
+    const meta = (data.user.user_metadata || {}) as Record<string, unknown>;
+    const rawRole = typeof meta.kmrg_role === 'string' ? meta.kmrg_role : undefined;
+    const role: UserProfile | undefined =
+      rawRole === 'Karla' || rawRole === 'Ella'
+        ? 'Karla'
+        : rawRole === 'Javier'
+        ? 'Javier'
+        : undefined;
+    const displayName =
+      typeof meta.kmrg_display_name === 'string' && meta.kmrg_display_name.trim()
+        ? meta.kmrg_display_name.trim()
+        : undefined;
     return {
       id: data.user.id,
       email: (data.user.email || '').toLowerCase(),
+      displayName,
+      role,
     };
   } catch {
     return null;
@@ -374,7 +439,7 @@ export async function createCoupleInviteCode(profile: UserProfile): Promise<Coup
 
 export async function joinCoupleWithInviteCode(
   inviteCode: string,
-  profile: UserProfile,
+  profile: UserProfile | 'auto' = 'auto',
 ): Promise<CoupleLinkResult> {
   const formatted = formatCoupleInviteCode(inviteCode);
   if (!formatted) {

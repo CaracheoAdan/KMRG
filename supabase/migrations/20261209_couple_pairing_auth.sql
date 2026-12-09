@@ -153,11 +153,8 @@ BEGIN
         RETURN v_link;
     END IF;
 
-    -- Asignar al espacio disponible según el rol (o el espacio libre si el otro ya está tomado)
-    IF v_role = 'Javier' THEN
-        IF v_link.javier_user_id IS NOT NULL AND v_link.javier_user_id <> v_uid THEN
-            RAISE EXCEPTION 'El perfil de Javier ya está conectado en este código.';
-        END IF;
+    -- Asignar al espacio disponible automáticamente (soporta p_role='auto' o rol explícito)
+    IF v_link.javier_user_id IS NULL AND (lower(coalesce(p_role, 'auto')) = 'auto' OR v_role = 'Javier' OR v_link.karla_user_id IS NOT NULL) THEN
         UPDATE public.couple_links
         SET javier_user_id = v_uid,
             javier_email = v_email,
@@ -166,10 +163,7 @@ BEGIN
             updated_at = NOW()
         WHERE id = v_link.id
         RETURNING * INTO v_link;
-    ELSE
-        IF v_link.karla_user_id IS NOT NULL AND v_link.karla_user_id <> v_uid THEN
-            RAISE EXCEPTION 'El perfil de Karla ya está conectado en este código.';
-        END IF;
+    ELSIF v_link.karla_user_id IS NULL THEN
         UPDATE public.couple_links
         SET karla_user_id = v_uid,
             karla_email = v_email,
@@ -178,6 +172,8 @@ BEGIN
             updated_at = NOW()
         WHERE id = v_link.id
         RETURNING * INTO v_link;
+    ELSE
+        RAISE EXCEPTION 'Este código de pareja ya tiene a las 2 personas conectadas.';
     END IF;
 
     RETURN v_link;

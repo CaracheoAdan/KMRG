@@ -9,6 +9,7 @@ import {
 import {
   formatCoupleInviteCode,
   isSupabaseAuthEnabled,
+  resolveCoupleRole,
 } from '../src/services/SupabaseAuthService';
 import {
   enqueueSyncMutation,
@@ -382,6 +383,30 @@ describe('Nuevas funcionalidades, seguridad y resiliencia offline', () => {
     assert.equal(formatCoupleInviteCode('kmrg4829'), 'KMRG-4829');
     assert.equal(formatCoupleInviteCode('  kmrg-9012  '), 'KMRG-9012');
     assert.equal(formatCoupleInviteCode(''), '');
+
+    // Resolución de rol preservando datos existentes y permitiendo cualquier nombre de usuario
+    assert.equal(
+      resolveCoupleRole({
+        userId: 'u-2',
+        email: 'ana@correo.com',
+        displayName: 'Ana',
+        link: {
+          id: 'link-1',
+          invite_code: 'KMRG-1234',
+          javier_user_id: 'u-1',
+          javier_email: 'carlos@correo.com',
+          karla_user_id: 'u-2',
+          karla_email: 'ana@correo.com',
+          status: 'connected',
+          paired_at: '2026-12-09T00:00:00Z',
+          created_at: '2026-12-09T00:00:00Z',
+          updated_at: '2026-12-09T00:00:00Z',
+        },
+      }),
+      'Karla',
+    );
+    assert.equal(resolveCoupleRole({ displayName: 'Karlita' }), 'Karla');
+    assert.equal(resolveCoupleRole({ displayName: 'Javier' }), 'Javier');
 
     const prev = process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH;
     try {

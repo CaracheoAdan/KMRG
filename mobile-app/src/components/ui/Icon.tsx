@@ -7,7 +7,7 @@ import {
   Image as ImageIcon, Images, Infinity as InfinityIcon, Gamepad2, Keyboard, MapPin, Lock, LockOpen,
   MailOpen, Mail, Map as MapIcon, Mic, Navigation, UserCircle, SkipForward, Radio, RefreshCw,
   RotateCw, Minus, Utensils, Search, Send, ShieldCheck, Shield, Shuffle, Skull, Sparkles, Star,
-  ArrowLeftRight, ArrowLeft, ArrowRight, Clock, Download, Trash2, Trophy, Pause, Play, PlayCircle, Square, Sun, Moon, Eye, Plane, Coffee,
+  ArrowLeftRight, ArrowLeft, ArrowRight, Clock, Download, Trash2, Trophy, Pause, Play, PlayCircle, Square, Sun, Moon, Eye, EyeOff, Plane, Coffee,
   LayoutGrid, Grid3x3, Puzzle, Crosshair, Circle, Info, Bell, Settings,
   Gift, Tv, PenLine, Quote, Menu,
   // Features v2
@@ -62,6 +62,8 @@ const ICON_MAP: Record<string, LucideComp> = {
   'download': Download,
   'download-outline': Download,
   'eye-outline': Eye,
+  'eye-off-outline': EyeOff,
+  'eye-off': EyeOff,
   'archive': BookOpen,
   'volume-high': Volume2,
   'volume-high-outline': Volume2,
