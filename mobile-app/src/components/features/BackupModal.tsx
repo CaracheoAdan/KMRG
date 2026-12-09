@@ -88,11 +88,15 @@ export const BackupModal: React.FC<FeatureModalProps> = ({ visible, onClose }) =
       );
       setLastBackupAt(res.exportedAt);
       await loadInfo();
+      const skippedNote =
+        res.skippedKeys.length > 0
+          ? ` (Se omitieron ${res.skippedKeys.length} cachés >2MB que ya viven en Supabase).`
+          : '';
       setFeedback({
         kind: 'success',
         text: res.encrypted
-          ? `Respaldo cifrado generado (${res.fileName}) con ${res.totalKeys} registros protegidos.`
-          : `Respaldo generado (${res.fileName}) con ${res.totalKeys} registros guardados.`,
+          ? `Respaldo cifrado generado (${res.fileName}) con ${res.totalKeys} registros protegidos.${skippedNote}`
+          : `Respaldo generado (${res.fileName}) con ${res.totalKeys} registros guardados.${skippedNote}`,
       });
     } catch (err: any) {
       setFeedback({

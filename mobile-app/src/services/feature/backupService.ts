@@ -28,6 +28,37 @@ export interface KmrgBackupPayload {
   exportedAt: string;
   profile: UserProfile | null;
   entries: Record<string, string>;
+  skippedKeys?: string[];
+}
+
+/**
+ * Lee claves de AsyncStorage una por una para evitar el error nativo de Android
+ * `Row too big to fit into CursorWindow` que ocurre al usar `multiGet` con
+ * múltiples registros grandes (ej. cachés con fotos o dibujos).
+ * Si una clave individual supera el límite de 2 MB de SQLite en Android,
+ * se omite de forma segura sin abortar el respaldo completo.
+ */
+async function readKmrgEntriesSafely(keys: string[]): Promise<{
+  entries: Record<string, string>;
+  skippedKeys: string[];
+}> {
+  const entries: Record<string, string> = {};
+  const skippedKeys: string[] = [];
+
+  for (const key of keys) {
+    if (!key || !isBackupableKmrgKey(key)) continue;
+    try {
+      const value = await AsyncStorage.getItem(key);
+      if (typeof value === 'string') {
+        entries[key] = value;
+      }
+    } catch (err) {
+      skippedKeys.push(key);
+      console.warn(`[backupService] Clave omitida por tamaño/lectura (${key}):`, err);
+    }
+  }
+
+  return { entries, skippedKeys };
 }
 
 export interface BackupPreviewSummary {
@@ -64,14 +95,8 @@ export async function getLocalStorageStats(): Promise<{
   try {
     const allKeys = await AsyncStorage.getAllKeys();
     const kmrgKeys = allKeys.filter(isBackupableKmrgKey);
-    const pairs = await AsyncStorage.multiGet(kmrgKeys);
-    const map: Record<string, string> = {};
-    for (const [k, v] of pairs) {
-      if (k && typeof v === 'string') {
-        map[k] = v;
-      }
-    }
-    return computeCountsFromEntries(map);
+    const { entries } = await readKmrgEntriesSafely(kmrgKeys);
+    return computeCountsFromEntries(entries);
   } catch {
     return { totalKeys: 0, messagesCount: 0, milestonesCount: 0, v2RecordsCount: 0 };
   }
@@ -111,14 +136,7 @@ function computeCountsFromEntries(entries: Record<string, string>): {
 export async function buildBackupPayload(profile: UserProfile | null): Promise<KmrgBackupPayload> {
   const allKeys = await AsyncStorage.getAllKeys();
   const targetKeys = allKeys.filter(isBackupableKmrgKey);
-  const pairs = await AsyncStorage.multiGet(targetKeys);
-
-  const entries: Record<string, string> = {};
-  for (const [k, v] of pairs) {
-    if (k && isBackupableKmrgKey(k) && typeof v === 'string') {
-      entries[k] = v;
-    }
-  }
+  const { entries, skippedKeys } = await readKmrgEntriesSafely(targetKeys);
 
   const exportedAt = new Date().toISOString();
   return {
@@ -127,13 +145,20 @@ export async function buildBackupPayload(profile: UserProfile | null): Promise<K
     exportedAt,
     profile,
     entries,
+    ...(skippedKeys.length > 0 ? { skippedKeys } : {}),
   };
 }
 
 export async function exportBackupFile(
   profile: UserProfile | null,
   passphrase?: string,
-): Promise<{ fileName: string; exportedAt: string; totalKeys: number; encrypted: boolean }> {
+): Promise<{
+  fileName: string;
+  exportedAt: string;
+  totalKeys: number;
+  skippedKeys: string[];
+  encrypted: boolean;
+}> {
   const payload = await buildBackupPayload(profile);
   const dateStr = toLocalDateString(new Date());
   const cleanPass = (passphrase || '').trim();
@@ -142,9 +167,9 @@ export async function exportBackupFile(
     ? `kmrg-respaldo-cifrado-${dateStr}.json`
     : `kmrg-respaldo-${dateStr}.json`;
 
-  const plainJson = JSON.stringify(payload, null, 2);
+  const plainJson = JSON.stringify(payload);
   const jsonContent = encrypted
-    ? JSON.stringify(encryptBackupString(plainJson, cleanPass), null, 2)
+    ? JSON.stringify(encryptBackupString(plainJson, cleanPass))
     : plainJson;
 
   if (Platform.OS === 'web' || !FileSystemLegacy) {
@@ -181,6 +206,7 @@ export async function exportBackupFile(
     fileName,
     exportedAt: payload.exportedAt,
     totalKeys: Object.keys(payload.entries).length,
+    skippedKeys: payload.skippedKeys ?? [],
     encrypted,
   };
 }
@@ -321,15 +347,21 @@ export async function applyBackupRestore(
     }
   }
 
-  if (pairs.length > 0) {
-    await AsyncStorage.multiSet(pairs);
+  let restoredCount = 0;
+  for (const [k, v] of pairs) {
+    try {
+      await AsyncStorage.setItem(k, v);
+      restoredCount += 1;
+    } catch (err) {
+      console.warn(`[backupService] No se pudo restaurar clave (${k}):`, err);
+    }
   }
 
   const nowIso = new Date().toISOString();
   await AsyncStorage.setItem(LAST_BACKUP_AT_KEY, nowIso);
 
   return {
-    restoredKeys: pairs.length,
+    restoredKeys: restoredCount,
     backupAt: nowIso,
   };
 }
