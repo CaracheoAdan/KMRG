@@ -15,6 +15,8 @@ import {
   Animated,
   ScrollView,
   Image,
+  AppState,
+  ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,6 +26,7 @@ import { Ionicons } from '../components/ui/Icon';
 import { PressableScale } from '../components/ui/Kit';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { ThemeBackdrop } from '../components/ThemeBackdrop';
 import { AppHeader } from '../components/AppHeader';
 import { TicTacToeArena } from '../components/games/TicTacToeArena';
 import { SudokuArena } from '../components/games/SudokuArena';
@@ -59,16 +62,19 @@ import {
 } from '../components/games/battleship/battleshipLogic';
 import {
   startNewDominoGame,
+  pickInitialDominoTile,
   placeTileOnBoard,
   calculateHandPips,
   canPlayTile,
   getPlayableTiles,
   DOMINO_TARGET_SCORE,
+  DOMINO_INITIAL_HAND_SIZE,
 } from '../components/games/domino/dominoLogic';
 import {
   startNewUnoGame,
   processCardEffect,
   canPlayUnoCard,
+  getPlayableUnoCards,
   shuffleDeck,
   penalizeMissedUno,
   drawCardsWithRecycle,
@@ -80,6 +86,8 @@ import { DominoTile, UnoCard, UserProfile, DominoState, UnoState, PetAccessoryTy
 import { MoodMascot } from '../components/MoodMascot';
 import { PochitoBear } from '../components/PochitoBear';
 import { GameHeader } from '../components/games/common/GameHeader';
+import { playGameSound, preloadGameSounds } from '../services/gameSoundService';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 import { GameButton } from '../components/games/common/GameButton';
 import { CelebrationOverlay } from '../components/games/common/CelebrationOverlay';
 import { GameScoreBreakdownModal } from '../components/games/common/GameScoreBreakdownModal';
@@ -88,6 +96,8 @@ import {
   getGamesState,
   saveGamesState,
   applyIncomingRealtimeGamesState,
+  sealGamesPayloadForNetwork,
+  flushCoupleSyncOutbox,
   DEFAULT_GAMES_STATE,
   GamesState,
   SudokuSessionState,
@@ -117,6 +127,8 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 // Tamaños calibrados para que TODO quepa en una sola pantalla SIN scroll
 const COMPACT_BOARD_SIZE = Math.min(SCREEN_W - 56, Math.floor(SCREEN_H * 0.31), 252);
 const FULL_BOARD_SIZE = Math.min(SCREEN_W - 32, Math.floor(SCREEN_H * 0.42), 336);
+
+const pickRandomStarter = (): UserProfile => (Math.random() < 0.5 ? 'Karla' : 'Javier');
 
 type GameTab = 'tictactoe' | 'sudoku' | 'chess' | 'hangman' | 'battleship' | 'drawguess' | 'domino' | 'uno';
 
@@ -165,13 +177,20 @@ export const GamesScreen: React.FC = () => {
   const partnerProfile: UserProfile = currentProfile === 'Karla' ? 'Javier' : 'Karla';
 
   const [activeGame, setActiveGame] = useState<GameTab | null>(null);
+  const activeGameRef = useRef<GameTab | null>(null);
+  activeGameRef.current = activeGame;
   const [partnerPresence, setPartnerPresence] = useState<{ online: boolean; activeGame: GameTab | null }>({
     online: false,
     activeGame: null,
   });
   const gamesChannelRef = useRef<any>(null);
+  const isChannelSubscribedRef = useRef<boolean>(false);
+  const [isReloadingGames, setIsReloadingGames] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const incomingQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [pendingGameToLaunch, setPendingGameToLaunch] = useState<GameTab | null>(null);
-  const [isDraggingShip, setIsDraggingShip] = useState<boolean>(false);
+  const isDraggingShipRef = useRef<boolean>(false);
   const [gamesState, setGamesState] = useState<GamesState>(DEFAULT_GAMES_STATE);
   const gamesStateRef = useRef<GamesState>(gamesState);
   gamesStateRef.current = gamesState;
@@ -222,6 +241,7 @@ export const GamesScreen: React.FC = () => {
 
   const triggerVictoryCelebration = useCallback(
     (data: VictoryCelebration) => {
+      void playGameSound('victory');
       setVictoryCelebration(data);
       victoryScale.setValue(0.4);
       Animated.spring(victoryScale, {
@@ -236,21 +256,39 @@ export const GamesScreen: React.FC = () => {
 
   const hasLoadedGamesRef = useRef<boolean>(false);
   const lastLocalMutationAtRef = useRef<number>(0);
+  const lastGamePushAtRef = useRef<number>(0);
 
-  const loadAll = useCallback(async (forceRefresh: boolean = false) => {
+  const loadAll = useCallback(async (forceRefresh: boolean = false, bypassLocalGuard: boolean = false) => {
     const startedAt = Date.now();
     // Si hubo una mutación/reset local hace menos de 1.5s, evitar pisarla con una lectura en vuelo vieja
-    if (startedAt - lastLocalMutationAtRef.current < 1500) {
+    if (!bypassLocalGuard && startedAt - lastLocalMutationAtRef.current < 1500) {
       return;
     }
     const loaded = await getGamesState(forceRefresh);
-    if (lastLocalMutationAtRef.current > startedAt) {
+    if (!bypassLocalGuard && lastLocalMutationAtRef.current > startedAt) {
       return;
     }
     hasLoadedGamesRef.current = true;
     gamesStateRef.current = loaded;
     setGamesState(loaded);
+    setLastSyncedAt(Date.now());
   }, []);
+
+  const handleManualReloadGames = useCallback(async () => {
+    if (isReloadingGames) return;
+    void triggerGameHaptic('light');
+    setIsReloadingGames(true);
+    try {
+      await flushCoupleSyncOutbox();
+      await loadAll(true, true);
+      void gamesChannelRef.current?.track?.({
+        profile: currentProfile,
+        activeGame: activeGameRef.current,
+      });
+    } finally {
+      setIsReloadingGames(false);
+    }
+  }, [isReloadingGames, loadAll, currentProfile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -263,6 +301,32 @@ export const GamesScreen: React.FC = () => {
       void loadAll(true);
     }
   }, [activeGame, loadAll]);
+
+  // Respaldo de sincronización en vivo (polling ligero mientras hay partida activa o en lobby)
+  // Garantiza comunicación fluida incluso si Realtime WebSocket se desconecta o falla postgres_changes
+  useEffect(() => {
+    const intervalMs = activeGame ? 2500 : 10000;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active' && !isDraggingShipRef.current) {
+        void loadAll(true);
+      }
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [activeGame, loadAll]);
+
+  // Re-sincronizar inmediatamente al volver a primer plano
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void loadAll(true);
+        void gamesChannelRef.current?.track?.({
+          profile: currentProfile,
+          activeGame: activeGameRef.current,
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [loadAll, currentProfile]);
 
   useEffect(() => {
     void loadAll(true);
@@ -285,13 +349,19 @@ export const GamesScreen: React.FC = () => {
 
     const handleIncomingGames = (incomingPayload: any, sender?: string) => {
       if (incomingPayload && sender !== currentProfile) {
-        void applyIncomingRealtimeGamesState(
-          gamesStateRef.current,
-          incomingPayload as GamesState
-        ).then((merged) => {
-          gamesStateRef.current = merged;
-          setGamesState(merged);
-        });
+        incomingQueueRef.current = incomingQueueRef.current
+          .then(async () => {
+            const merged = await applyIncomingRealtimeGamesState(
+              gamesStateRef.current,
+              incomingPayload as GamesState
+            );
+            gamesStateRef.current = merged;
+            setGamesState(merged);
+            setLastSyncedAt(Date.now());
+          })
+          .catch(() => {
+            // Ignorar error aislado de paquete entrante
+          });
       }
     };
 
@@ -315,8 +385,19 @@ export const GamesScreen: React.FC = () => {
       }
     };
 
+    preloadGameSounds();
     const channel = supabase
-      .channel('kmrg-games-sync', { config: { presence: { key: currentProfile } } })
+      .channel('kmrg-games-sync', {
+        config: {
+          broadcast: { ack: false, self: false },
+          presence: { key: currentProfile },
+        },
+      })
+      .on('broadcast', { event: 'games_state_update' }, ({ payload }: any) => {
+        if (payload?.state) {
+          handleIncomingGames(payload.state, payload.sender);
+        }
+      })
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'interactions' },
@@ -340,7 +421,10 @@ export const GamesScreen: React.FC = () => {
       .on('presence', { event: 'leave' }, () => syncPartnerPresence(channel))
       .subscribe((status: string) => {
         if (status === 'SUBSCRIBED') {
-          void channel.track?.({ profile: currentProfile, activeGame });
+          isChannelSubscribedRef.current = true;
+          void channel.track?.({ profile: currentProfile, activeGame: activeGameRef.current });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          isChannelSubscribedRef.current = false;
         }
       });
 
@@ -348,6 +432,7 @@ export const GamesScreen: React.FC = () => {
 
     return () => {
       unsubHome();
+      isChannelSubscribedRef.current = false;
       gamesChannelRef.current = null;
       void supabase.removeChannel(channel);
     };
@@ -365,10 +450,72 @@ export const GamesScreen: React.FC = () => {
         typeof nextOrUpdater === 'function' ? nextOrUpdater(base) : nextOrUpdater;
       gamesStateRef.current = next;
       setGamesState(next);
-      const saved = await saveGamesState(currentProfile, next);
-      lastLocalMutationAtRef.current = Date.now();
-      gamesStateRef.current = saved;
-      setGamesState(saved);
+
+      // Broadcast inmediato para latencia mínima entre dispositivos
+      if (isChannelSubscribedRef.current && gamesChannelRef.current?.send) {
+        try {
+          void gamesChannelRef.current.send({
+            type: 'broadcast',
+            event: 'games_state_update',
+            payload: {
+              sender: currentProfile,
+              state: sealGamesPayloadForNetwork(next),
+            },
+          });
+        } catch {
+          // Ignorar si falla broadcast puntual; la persistencia y polling respaldan
+        }
+      }
+
+      const task = syncQueueRef.current
+        .then(async () => {
+          const saved = await saveGamesState(currentProfile, next);
+          lastLocalMutationAtRef.current = Date.now();
+          gamesStateRef.current = saved;
+          setGamesState(saved);
+          setLastSyncedAt(Date.now());
+
+          // Notificar por push a la pareja si no está viendo ya el mismo juego (throttled a 18s para evitar spam)
+          const nowMs = Date.now();
+          const currentGameId = activeGameRef.current;
+          if (
+            currentGameId &&
+            partnerPresence.activeGame !== currentGameId &&
+            nowMs - lastGamePushAtRef.current >= 18_000
+          ) {
+            lastGamePushAtRef.current = nowMs;
+            const gameMeta = ALL_GAMES.find((g) => g.id === currentGameId);
+            const gameTitle = gameMeta?.label || 'Juegos';
+            void notifyPartnerPushByProfile(
+              currentProfile,
+              `🎮 ${getDisplayName(currentProfile)} jugó en ${gameTitle}`,
+              'Entra a Juegos para ver su jugada o tomar tu turno.',
+              { type: 'GAME_UPDATE', game: currentGameId }
+            );
+          }
+
+          // Re-difundir estado ya fusionado con el servidor (ej. ambos listos en Battleship o celdas de Sudoku)
+          if (isChannelSubscribedRef.current && gamesChannelRef.current?.send) {
+            try {
+              void gamesChannelRef.current.send({
+                type: 'broadcast',
+                event: 'games_state_update',
+                payload: {
+                  sender: currentProfile,
+                  state: sealGamesPayloadForNetwork(saved),
+                },
+              });
+            } catch {
+              // Ignorar
+            }
+          }
+        })
+        .catch(() => {
+          // Ignorar error de red; saveGamesState ya guardó local y encoló outbox
+        });
+
+      syncQueueRef.current = task;
+      await task;
     },
     [currentProfile]
   );
@@ -477,7 +624,7 @@ export const GamesScreen: React.FC = () => {
           winningLine: null,
           winner: null,
           moveOrder: [],
-          turn: ttt.round % 2 === 0 ? 'Karla' : 'Javier',
+          turn: pickRandomStarter(),
           round: (ttt.round || 1) + 1,
           version: (ttt.version || 0) + 1,
           updatedAt: Math.max(Date.now(), (Number(ttt.updatedAt) || 0) + 1),
@@ -499,7 +646,7 @@ export const GamesScreen: React.FC = () => {
           winningLine: null,
           winner: null,
           moveOrder: [],
-          turn: ttt.round % 2 === 0 ? 'Karla' : 'Javier',
+          turn: pickRandomStarter(),
           version: (ttt.version || 0) + 1,
           updatedAt: Math.max(Date.now(), (Number(ttt.updatedAt) || 0) + 1),
         },
@@ -552,6 +699,7 @@ export const GamesScreen: React.FC = () => {
       );
       return;
     }
+    void playGameSound('tap');
 
     const res = applyTicTacToeMove({
       board: ttt.board,
@@ -695,6 +843,16 @@ export const GamesScreen: React.FC = () => {
       player: currentProfile,
     });
     if (!result.changed) return;
+
+    if (result.hitGameOver) {
+      void playGameSound('error');
+    } else if (result.justCompleted) {
+      void playGameSound('victory');
+    } else if (result.nextSession.mistakes > latestSudoku.mistakes) {
+      void playGameSound('error');
+    } else {
+      void playGameSound(isNoteMode ? 'tap' : 'success');
+    }
 
     if (result.hitGameOver || result.justCompleted) {
       sudokuInputRef.current?.blur();
@@ -859,7 +1017,7 @@ export const GamesScreen: React.FC = () => {
             ...curr.chess,
             matchId: createGameUid('chess'),
             board: createInitialChessBoard(),
-            turn: 'w',
+            turn: Math.random() < 0.5 ? 'w' : 'b',
             capturedByW: [],
             capturedByB: [],
             lastMove: null,
@@ -992,6 +1150,7 @@ export const GamesScreen: React.FC = () => {
         }
 
         setSelectedChessPos(null);
+        void playGameSound('chess');
         await updateAndSyncGames({
           ...curr,
           leaderboard: nextLb,
@@ -1190,6 +1349,7 @@ export const GamesScreen: React.FC = () => {
       scoreJavier: hm.scoreJavier || 0,
       player: currentProfile,
     });
+    void playGameSound(hm.word.includes(letter) ? 'success' : 'error');
 
     const nextLb =
       evalRes.status === 'won'
@@ -1326,7 +1486,7 @@ export const GamesScreen: React.FC = () => {
           fleetJavier: freshJ,
           shotsByKarla: [],
           shotsByJavier: [],
-          turn: currentProfile,
+          turn: pickRandomStarter(),
           lastShot: null,
           winner: null,
           version: (currBs.version || 0) + 1,
@@ -1420,7 +1580,7 @@ export const GamesScreen: React.FC = () => {
           fleetJavier: freshJ,
           shotsByKarla: [],
           shotsByJavier: [],
-          turn: currBs.turn === 'Karla' ? 'Javier' : 'Karla',
+          turn: pickRandomStarter(),
           lastShot: null,
           winner: null,
           version: (currBs.version || 0) + 1,
@@ -1469,6 +1629,7 @@ export const GamesScreen: React.FC = () => {
         if (!shotRes.valid) {
           return latestState;
         }
+        void playGameSound(shotRes.isHit ? 'hit' : 'splash');
 
         const nextWinner: 'Karla' | 'Javier' | null = shotRes.allEnemySunk ? shooter : null;
 
@@ -1559,12 +1720,13 @@ export const GamesScreen: React.FC = () => {
     setVictoryCelebration(null);
     await updateAndSyncGames((curr) => {
       const currentVersion = curr.drawGuess?.version || 0;
+      const firstDrawer = pickRandomStarter();
       const nextDg: GamesState['drawGuess'] = {
         ...DEFAULT_GAMES_STATE.drawGuess,
         phase: 'choosing_word',
         currentRound: 1,
-        drawer: 'Karla',
-        guesser: 'Javier',
+        drawer: firstDrawer,
+        guesser: firstDrawer === 'Karla' ? 'Javier' : 'Karla',
         wordChoices: null,
         selectedWord: null,
         drawerWord: null,
@@ -1636,7 +1798,7 @@ export const GamesScreen: React.FC = () => {
     if (!dom) return;
     const isActive = activeGame === 'domino';
 
-    if (dom.phase === 'playing' && prev.phase === 'round_over') {
+    if ((dom.phase === 'playing' || dom.phase === 'picking') && prev.phase === 'round_over') {
       setVictoryCelebration(null);
     } else if (
       hasLoadedGamesRef.current &&
@@ -1674,6 +1836,27 @@ export const GamesScreen: React.FC = () => {
     triggerVictoryCelebration,
   ]);
 
+  const handlePickInitialDominoTile = async (tileIndex: number) => {
+    const customNames = {
+      Karla: getDisplayName('Karla'),
+      Javier: getDisplayName('Javier'),
+    };
+    await updateAndSyncGames((curr) => {
+      const dom = curr.domino;
+      if (!dom || dom.phase !== 'picking') return curr;
+      const nextDom = pickInitialDominoTile(dom, currentProfile, tileIndex, customNames);
+      if (!nextDom) return curr;
+      void playGameSound('domino');
+      return {
+        ...curr,
+        domino: {
+          ...nextDom,
+          updatedAt: Math.max(Date.now(), (Number(dom.updatedAt) || 0) + 1),
+        },
+      };
+    });
+  };
+
   const handlePlayDominoTile = async (tile: DominoTile, side: 'left' | 'right') => {
     const curr = gamesStateRef.current;
     const dom = curr.domino;
@@ -1688,6 +1871,7 @@ export const GamesScreen: React.FC = () => {
 
     const result = placeTileOnBoard(dom.board, tile, side, dom.openLeft, dom.openRight);
     if (!result.isValid) return;
+    void playGameSound('domino');
 
     const nextHandKarla =
       currentProfile === 'Karla' ? dom.handKarla.filter((t) => t.id !== tile.id) : dom.handKarla;
@@ -1765,6 +1949,7 @@ export const GamesScreen: React.FC = () => {
 
     const nextBoneyard = [...dom.boneyard];
     const drawnTile = nextBoneyard.pop()!;
+    void playGameSound('domino');
 
     const nextHandKarla =
       currentProfile === 'Karla' ? [...dom.handKarla, drawnTile] : dom.handKarla;
@@ -1882,7 +2067,7 @@ export const GamesScreen: React.FC = () => {
       const prevScoreJ = curr.uno?.scoreJavier || 0;
       const resetScores = prevScoreK >= UNO_TARGET_SCORE || prevScoreJ >= UNO_TARGET_SCORE;
       const currentVersion = curr.uno?.version || 0;
-      const starter: UserProfile = (winsK + winsJ) % 2 === 0 ? 'Karla' : 'Javier';
+      const starter: UserProfile = pickRandomStarter();
       const customNames = {
         Karla: getDisplayName('Karla'),
         Javier: getDisplayName('Javier'),
@@ -1956,6 +2141,7 @@ export const GamesScreen: React.FC = () => {
 
     const myHand = currentProfile === 'Karla' ? un.handKarla : un.handJavier;
     if (!canPlayUnoCard(card, un.currentCard, un.currentColor, myHand)) return;
+    void playGameSound('card');
 
     const customNames = {
       Karla: getDisplayName('Karla'),
@@ -2029,10 +2215,15 @@ export const GamesScreen: React.FC = () => {
   const handleDrawUnoCard = async () => {
     const curr = gamesStateRef.current;
     const un = curr.uno;
-    if (!un || un.turn !== currentProfile || un.phase !== 'playing' || un.hasDrawnThisTurn) return;
+    if (!un || un.turn !== currentProfile || un.phase !== 'playing') return;
+
+    // Si ya tiene una carta jugable en mano, debe tirarla en lugar de seguir comiendo
+    const currentHand = currentProfile === 'Karla' ? un.handKarla : un.handJavier;
+    if (getPlayableUnoCards(currentHand, un.currentCard, un.currentColor).length > 0) return;
 
     const drawResult = drawCardsWithRecycle(un.deck, un.discardPile, un.currentCard, 1);
     if (drawResult.drawn.length === 0) return;
+    void playGameSound('card');
 
     const drawnCard = drawResult.drawn[0];
     const nextHandKarla =
@@ -2042,11 +2233,6 @@ export const GamesScreen: React.FC = () => {
 
     const myNextHand = currentProfile === 'Karla' ? nextHandKarla : nextHandJavier;
     const canPlayDrawn = canPlayUnoCard(drawnCard, un.currentCard, un.currentColor, myNextHand);
-    const nextTurn = canPlayDrawn
-      ? currentProfile
-      : currentProfile === 'Karla'
-      ? 'Javier'
-      : 'Karla';
 
     await updateAndSyncGames({
       ...curr,
@@ -2056,11 +2242,14 @@ export const GamesScreen: React.FC = () => {
         discardPile: drawResult.nextDiscardPile,
         handKarla: nextHandKarla,
         handJavier: nextHandJavier,
-        turn: nextTurn,
-        hasDrawnThisTurn: canPlayDrawn,
+        // Mantiene siempre el turno hasta que le toque una carta que pueda tirar
+        turn: currentProfile,
+        hasDrawnThisTurn: true,
         calledUnoKarla: nextHandKarla.length <= 1 ? un.calledUnoKarla : false,
         calledUnoJavier: nextHandJavier.length <= 1 ? un.calledUnoJavier : false,
-        lastAction: `${getDisplayName(currentProfile)} robó 1 carta`,
+        lastAction: canPlayDrawn
+          ? `${getDisplayName(currentProfile)} comió 1 carta y ya puede tirar`
+          : `${getDisplayName(currentProfile)} comió 1 carta`,
         updatedAt: Date.now(),
         version: (un.version || 0) + 1,
       },
@@ -2070,7 +2259,13 @@ export const GamesScreen: React.FC = () => {
   const handlePassUnoTurn = async () => {
     const curr = gamesStateRef.current;
     const un = curr.uno;
-    if (!un || un.turn !== currentProfile || un.phase !== 'playing' || !un.hasDrawnThisTurn) return;
+    if (!un || un.turn !== currentProfile || un.phase !== 'playing') return;
+
+    // Solo permitir pasar si no tiene jugadas válidas y ya no quedan cartas en mazo ni descarte
+    const currentHand = currentProfile === 'Karla' ? un.handKarla : un.handJavier;
+    const hasPlayable = getPlayableUnoCards(currentHand, un.currentCard, un.currentColor).length > 0;
+    const hasCardsToDraw = un.deck.length > 0 || un.discardPile.length > 0;
+    if (hasPlayable || hasCardsToDraw) return;
 
     const nextTurn: UserProfile = currentProfile === 'Karla' ? 'Javier' : 'Karla';
     await updateAndSyncGames({
@@ -2079,7 +2274,7 @@ export const GamesScreen: React.FC = () => {
         ...un,
         turn: nextTurn,
         hasDrawnThisTurn: false,
-        lastAction: `${getDisplayName(currentProfile)} pasó turno tras robar`,
+        lastAction: `${getDisplayName(currentProfile)} pasó turno (sin cartas en el mazo)`,
         updatedAt: Date.now(),
         version: (un.version || 0) + 1,
       },
@@ -2090,6 +2285,7 @@ export const GamesScreen: React.FC = () => {
     const curr = gamesStateRef.current;
     const un = curr.uno;
     if (!un) return;
+    void playGameSound('success');
 
     await updateAndSyncGames({
       ...curr,
@@ -2242,7 +2438,9 @@ export const GamesScreen: React.FC = () => {
             }}
             onFire={(idx) => void handleBattleshipFire(idx)}
             onReset={() => void handleResetBattleship()}
-            onDragStateChange={setIsDraggingShip}
+            onDragStateChange={(dragging) => {
+              isDraggingShipRef.current = dragging;
+            }}
           />
         )}
 
@@ -2269,6 +2467,7 @@ export const GamesScreen: React.FC = () => {
 
           return (
             <DominoArena
+              phase={dom.phase}
               myHand={myHand}
               partnerTileCount={partnerTileCount}
               boneyardCount={dom.boneyard.length}
@@ -2283,6 +2482,7 @@ export const GamesScreen: React.FC = () => {
               isPlaying={dom.phase === 'playing'}
               lastAction={dom.lastAction}
               primaryColor="#6366f1"
+              onPickInitialTile={(idx) => void handlePickInitialDominoTile(idx)}
               onPlayTile={(tile, side) => void handlePlayDominoTile(tile, side)}
               onDrawBoneyard={() => void handleDrawDominoBoneyard()}
               onPassTurn={() => void handlePassDominoTurn()}
@@ -2305,7 +2505,7 @@ export const GamesScreen: React.FC = () => {
             <UnoArena
               myHand={myHand}
               partnerCardCount={partnerCardCount}
-              deckCount={un.deck.length}
+              deckCount={un.deck.length + un.discardPile.length}
               currentCard={un.currentCard}
               currentColor={un.currentColor}
               partnerName={getDisplayName(currentProfile === 'Karla' ? 'Javier' : 'Karla')}
@@ -2547,6 +2747,12 @@ export const GamesScreen: React.FC = () => {
           if (!dom || dom.phase === 'round_over' || dom.winner || dom.phase === 'idle') {
             return { text: 'Nueva partida', isMyTurn: false };
           }
+          if (dom.phase === 'picking') {
+            const myCount = currentProfile === 'Karla' ? dom.handKarla.length : dom.handJavier.length;
+            return myCount < DOMINO_INITIAL_HAND_SIZE
+              ? { text: `Elige fichas (${myCount}/${DOMINO_INITIAL_HAND_SIZE})`, isMyTurn: true }
+              : { text: 'Esperando fichas', isMyTurn: false };
+          }
           const hasWins = (dom.winsKarla || 0) > 0 || (dom.winsJavier || 0) > 0;
           if ((dom.board?.length || 0) === 0 && !dom.lastAction && !hasWins) {
             return { text: 'Nueva partida', isMyTurn: false };
@@ -2727,6 +2933,12 @@ export const GamesScreen: React.FC = () => {
       }
       case 'domino': {
         const dom = gamesState.domino;
+        if (dom?.phase === 'picking') {
+          const myCount = currentProfile === 'Karla' ? dom.handKarla.length : dom.handJavier.length;
+          return myCount < DOMINO_INITIAL_HAND_SIZE
+            ? `Recoge tus fichas (${myCount}/${DOMINO_INITIAL_HAND_SIZE})`
+            : `Esperando a ${getDisplayName(currentProfile === 'Karla' ? 'Javier' : 'Karla')}`;
+        }
         const turn = dom?.turn || 'Karla';
         return turn === currentProfile ? 'Tu turno de tirar' : `Turno de ${getDisplayName(turn)}`;
       }
@@ -2783,9 +2995,12 @@ export const GamesScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: 'transparent' }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      <AppHeader />
+      <AppHeader
+        onRefresh={() => void handleManualReloadGames()}
+        isRefreshing={isReloadingGames}
+      />
 
       {/* ================= VISTA LOBBY ZERO-SCROLL: MARCADOR + GRID 2x4 SIN SCROLL ================= */}
       <View style={styles.lobbyZeroScrollContainer}>
@@ -3430,6 +3645,7 @@ export const GamesScreen: React.FC = () => {
         onRequestClose={() => setActiveGame(null)}
       >
         <SafeAreaView style={[styles.gameFullScreenContainer, { backgroundColor: colors.background }]}>
+          <ThemeBackdrop />
           <StatusBar style={isDark ? 'light' : 'dark'} />
 
           {/* Header Unificado Premium del Juego */}
@@ -3457,6 +3673,8 @@ export const GamesScreen: React.FC = () => {
               }
               onBack={() => setActiveGame(null)}
               onReset={() => handleResetCurrentGame()}
+              onRefresh={() => void handleManualReloadGames()}
+              isRefreshing={isReloadingGames}
               onPressScore={(p) => handleOpenScoreBreakdown(p || 'all')}
               primaryColor={primaryColor}
               partnerOnline={partnerPresence.online}
@@ -3472,7 +3690,7 @@ export const GamesScreen: React.FC = () => {
           ) : (
             <ScrollView
               style={{ flex: 1 }}
-              scrollEnabled={activeGame !== 'battleship' && !isDraggingShip}
+              scrollEnabled={activeGame !== 'battleship'}
               contentContainerStyle={styles.gameActiveScrollContent}
               showsVerticalScrollIndicator={false}
             >
@@ -3584,7 +3802,7 @@ export const GamesScreen: React.FC = () => {
 const makeStyles = (c: ThemePalette) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: 'transparent',
   },
   lobbyZeroScrollContainer: {
     flex: 1,

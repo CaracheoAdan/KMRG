@@ -76,14 +76,14 @@ export const BattleshipArena: React.FC<Props> = ({
   const [localSetupFleet, setLocalSetupFleet] = useState<BattleshipShip[] | null>(null);
   const [selectedSetupShipId, setSelectedSetupShipId] = useState<string>('carrier');
 
-  // Estado del arrastre (Drag & Drop)
+  // Estado del arrastre (Drag & Drop a 60fps sin re-renders durante onPanResponderMove)
   const [draggedShipId, setDraggedShipId] = useState<string | null>(null);
-  const [ghostPlacement, setGhostPlacement] = useState<{
-    shipId: string;
-    orientation: 'H' | 'V';
-    cells: number[];
-    isValid: boolean;
-  } | null>(null);
+  const ghostXAnim = useRef(new Animated.Value(0)).current;
+  const ghostYAnim = useRef(new Animated.Value(0)).current;
+  const ghostWAnim = useRef(new Animated.Value(0)).current;
+  const ghostHAnim = useRef(new Animated.Value(0)).current;
+  const ghostValidOpacity = useRef(new Animated.Value(0)).current;
+  const ghostInvalidOpacity = useRef(new Animated.Value(0)).current;
 
   // Aviso interactivo dinámico ("No cabe aquí", etc.)
   const [helpBanner, setHelpBanner] = useState<{ text: string; isError: boolean } | null>(null);
@@ -526,19 +526,30 @@ export const BattleshipArena: React.FC<Props> = ({
             }
             lastGhostKeyRef.current = '';
             dragPan.setValue({ x: 0, y: 0 });
+            const isH = getShipIsHoriz(currentShip);
+            const cSize = stateRef.current.cellSize;
+            const cHeader = stateRef.current.coordsHeaderPx;
+            const minR = Math.min(...currentShip.cells.map((c) => Math.floor(c / 10)));
+            const minC = Math.min(...currentShip.cells.map((c) => c % 10));
+            ghostWAnim.setValue((isH ? currentShip.size * cSize : cSize) - 4);
+            ghostHAnim.setValue((isH ? cSize : currentShip.size * cSize) - 4);
+            ghostXAnim.setValue(minC * cSize + cHeader + 2);
+            ghostYAnim.setValue(minR * cSize + 2);
+            ghostValidOpacity.setValue(0);
+            ghostInvalidOpacity.setValue(0);
             void triggerGameHaptic('selection');
           },
 
           onPanResponderMove: (_, gesture) => {
             dragPan.setValue({ x: gesture.dx, y: gesture.dy });
 
-            const { myFleet: currentFleet, cellSize: cSize } = stateRef.current;
+            const { myFleet: currentFleet, cellSize: cSize, coordsHeaderPx: cHeader } = stateRef.current;
             const currentShip = currentFleet.find((s) => s.id === shipId);
             if (!currentShip) return;
 
             const dR = Math.round(gesture.dy / cSize);
             const dC = Math.round(gesture.dx / cSize);
-            const { isHoriz, targetR, targetC, rawCells, directCells } = computeShipDragPlacement(
+            const { targetR, targetC, directCells } = computeShipDragPlacement(
               currentShip,
               currentFleet,
               dR,
@@ -550,12 +561,10 @@ export const BattleshipArena: React.FC<Props> = ({
 
             if (stateKey !== lastGhostKeyRef.current) {
               lastGhostKeyRef.current = stateKey;
-              setGhostPlacement({
-                shipId: currentShip.id,
-                orientation: isHoriz ? 'H' : 'V',
-                cells: rawCells,
-                isValid: isValidPlacement,
-              });
+              ghostXAnim.setValue(targetC * cSize + cHeader + 2);
+              ghostYAnim.setValue(targetR * cSize + 2);
+              ghostValidOpacity.setValue(isValidPlacement ? 1 : 0);
+              ghostInvalidOpacity.setValue(isValidPlacement ? 0 : 1);
             }
           },
 
@@ -571,11 +580,12 @@ export const BattleshipArena: React.FC<Props> = ({
             } = stateRef.current;
 
             notifyDrag?.(false);
+            ghostValidOpacity.setValue(0);
+            ghostInvalidOpacity.setValue(0);
 
             const currentShip = currentFleet.find((s) => s.id === shipId);
             if (!currentShip) {
               setDraggedShipId(null);
-              setGhostPlacement(null);
               dragPan.setValue({ x: 0, y: 0 });
               return;
             }
@@ -584,7 +594,6 @@ export const BattleshipArena: React.FC<Props> = ({
 
             if (wasTap) {
               dragPan.setValue({ x: 0, y: 0 });
-              setGhostPlacement(null);
               setDraggedShipId(null);
 
               const now = Date.now();
@@ -633,7 +642,6 @@ export const BattleshipArena: React.FC<Props> = ({
             }
 
             dragPan.setValue({ x: 0, y: 0 });
-            setGhostPlacement(null);
             setDraggedShipId(null);
 
             if (placedCells) {
@@ -652,14 +660,15 @@ export const BattleshipArena: React.FC<Props> = ({
           onPanResponderTerminate: () => {
             stateRef.current.onDragStateChange?.(false);
             dragPan.setValue({ x: 0, y: 0 });
+            ghostValidOpacity.setValue(0);
+            ghostInvalidOpacity.setValue(0);
             setDraggedShipId(null);
-            setGhostPlacement(null);
           },
         });
       }
       return panRespondersRef.current[shipId];
     },
-    [dragPan]
+    [dragPan, ghostXAnim, ghostYAnim, ghostWAnim, ghostHAnim, ghostValidOpacity, ghostInvalidOpacity]
   );
 
   return (
@@ -849,44 +858,47 @@ export const BattleshipArena: React.FC<Props> = ({
               {/* Radar de sonar concéntrico y ondas oceánicas */}
               <OceanSonarOverlay gridWidth={gridWidth} coordsHeaderPx={coordsHeaderPx} />
 
-              {/* Sombra Fantasma ligera (View sin SVG) mientras se arrastra */}
-              {ghostPlacement && ghostPlacement.cells.length > 0 && (() => {
-                const ghostMinR = Math.min(...ghostPlacement.cells.map((c) => Math.floor(c / 10)));
-                const ghostMinC = Math.min(...ghostPlacement.cells.map((c) => c % 10));
-                const gLeft = ghostMinC * cellSize + coordsHeaderPx;
-                const gTop = ghostMinR * cellSize;
-                const ghostW =
-                  ghostPlacement.orientation === 'H'
-                    ? ghostPlacement.cells.length * cellSize
-                    : cellSize;
-                const ghostH =
-                  ghostPlacement.orientation === 'H'
-                    ? cellSize
-                    : ghostPlacement.cells.length * cellSize;
-
-                return (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.ghostShipContainer,
-                      {
-                        left: gLeft + 2,
-                        top: gTop + 2,
-                        width: ghostW - 4,
-                        height: ghostH - 4,
-                        zIndex: 40,
-                        borderRadius: 8,
-                        borderWidth: 2,
-                        borderStyle: 'dashed',
-                        borderColor: ghostPlacement.isValid ? '#22c55e' : '#ef4444',
-                        backgroundColor: ghostPlacement.isValid
-                          ? 'rgba(34, 197, 94, 0.28)'
-                          : 'rgba(239, 68, 68, 0.28)',
-                      },
-                    ]}
-                  />
-                );
-              })()}
+              {/* Sombra Fantasma impulsada 100% por Animated (0 re-renders durante el arrastre) */}
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.ghostShipContainer,
+                  {
+                    left: 0,
+                    top: 0,
+                    width: ghostWAnim,
+                    height: ghostHAnim,
+                    opacity: ghostValidOpacity,
+                    transform: [{ translateX: ghostXAnim }, { translateY: ghostYAnim }],
+                    zIndex: 40,
+                    borderRadius: 8,
+                    borderWidth: 2,
+                    borderStyle: 'dashed',
+                    borderColor: '#22c55e',
+                    backgroundColor: 'rgba(34, 197, 94, 0.28)',
+                  },
+                ]}
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.ghostShipContainer,
+                  {
+                    left: 0,
+                    top: 0,
+                    width: ghostWAnim,
+                    height: ghostHAnim,
+                    opacity: ghostInvalidOpacity,
+                    transform: [{ translateX: ghostXAnim }, { translateY: ghostYAnim }],
+                    zIndex: 40,
+                    borderRadius: 8,
+                    borderWidth: 2,
+                    borderStyle: 'dashed',
+                    borderColor: '#ef4444',
+                    backgroundColor: 'rgba(239, 68, 68, 0.28)',
+                  },
+                ]}
+              />
 
               {/* Capa de Barcos Interactivos con PanResponder */}
               <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
@@ -917,6 +929,8 @@ export const BattleshipArena: React.FC<Props> = ({
                     <Animated.View
                       key={ship.id}
                       {...panResponder.panHandlers}
+                      renderToHardwareTextureAndroid
+                      shouldRasterizeIOS
                       style={[
                         styles.touchableShipBox,
                         {

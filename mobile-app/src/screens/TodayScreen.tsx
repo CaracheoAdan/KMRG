@@ -42,6 +42,7 @@ import {
 } from '../components/MoodMascot';
 import { TodayMoodsSection, getAuraColor } from '../components/TodayMoodsSection';
 import { triggerLightTap, triggerSoftSuccess } from '../utils/haptics';
+import { playGameSound } from '../services/gameSoundService';
 import { PochitoBear } from '../components/PochitoBear';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -105,7 +106,11 @@ import {
   buildDailyQuestionGroups,
 } from '../services/feature/dailyQuestionService';
 import { useCoupleFeatures } from '../contexts/CoupleFeaturesContext';
-import { supabase } from '../config/supabase';
+import {
+  subscribeRealtimeCoupleStates,
+  subscribeRealtimeInteractions,
+  subscribeRealtimeMessages,
+} from '../services/RealtimeHub';
 import {
   plural,
   hasMoodMismatch,
@@ -125,7 +130,7 @@ import { NextEventModal } from '../components/today/NextEventModal';
 const SERIF_FONT = FONTS.serif;
 
 export const TodayScreen: React.FC = () => {
-  const { colors, isDark, primaryColor } = useTheme();
+  const { colors, isDark, primaryColor, currentMaterial } = useTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight();
@@ -173,7 +178,6 @@ export const TodayScreen: React.FC = () => {
   const [isMoodModalOpen, setIsMoodModalOpen] = useState(false);
   const [tempFeeling, setTempFeeling] = useState<MoodFeelingType>('feliz');
   const [tempStatus, setTempStatus] = useState('');
-  const [tempSong, setTempSong] = useState('');
 
   // Modal Próxima Cita (conectada con Agenda de Citas compartida)
   const [upcomingAgendaEvents, setUpcomingAgendaEvents] = useState<CoupleEvent[]>([]);
@@ -412,6 +416,14 @@ export const TodayScreen: React.FC = () => {
       const todayStr = toLocalDateString(new Date());
       const isStreakActive = syncedHome.lastInteractionDate === todayStr;
 
+      const partnerMoodRaw = syncedHome.moods?.[partnerRole];
+      const partnerFeelingResolved = partnerMoodRaw
+        ? resolveFeelingType(partnerMoodRaw.feeling, partnerMoodRaw.emoji, partnerMoodRaw.status)
+        : null;
+      const partnerFeelingPreset = partnerFeelingResolved
+        ? PRESET_FEELINGS.find((f) => f.id === partnerFeelingResolved)
+        : null;
+
       void syncWidgetData({
         daysTogether: syncedDays,
         anniversaryDate: syncedHome.anniversaryDate,
@@ -420,11 +432,16 @@ export const TodayScreen: React.FC = () => {
         nextEventTitle: syncedHome.nextEventTitle || '',
         nextEventDate: syncedHome.nextEventDate || '',
         accentColor: primaryColor,
+        themeMaterial: currentMaterial,
+        isDark,
         streakActive: isStreakActive,
         isDoodleNote,
         doodleTitle,
         petAccessory: syncedHome.couplePet?.accessory || 'none',
         petName: syncedHome.couplePet?.name || 'Pochito',
+        partnerName: partnerDisplayName,
+        partnerMoodEmoji: partnerFeelingPreset?.emoji || partnerMoodRaw?.emoji || '',
+        partnerMoodLabel: partnerFeelingResolved ? getFeelingLabel(partnerFeelingResolved, partnerRole) : '',
       });
     } catch {
       // Ignorar si el widget no está activo
@@ -462,6 +479,14 @@ export const TodayScreen: React.FC = () => {
         }
       }
 
+      const incomingPartnerMood = incomingHome.moods?.[partnerRole];
+      const incomingResolved = incomingPartnerMood
+        ? resolveFeelingType(incomingPartnerMood.feeling, incomingPartnerMood.emoji, incomingPartnerMood.status)
+        : null;
+      const incomingPreset = incomingResolved
+        ? PRESET_FEELINGS.find((f) => f.id === incomingResolved)
+        : null;
+
       void syncWidgetData({
         ...(partnerNote !== undefined ? {
           noteText: partnerNote,
@@ -475,93 +500,82 @@ export const TodayScreen: React.FC = () => {
         ...(incomingHome.couplePet?.name !== undefined
           ? { petName: incomingHome.couplePet.name || 'Pochito' }
           : {}),
+        ...(incomingResolved
+          ? {
+              partnerName: partnerDisplayName,
+              partnerMoodEmoji: incomingPreset?.emoji || incomingPartnerMood?.emoji || '',
+              partnerMoodLabel: getFeelingLabel(incomingResolved, partnerRole),
+            }
+          : {}),
       });
     };
 
-    const channel = supabase
-      .channel('kmrg-live-interactions')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          const newInteraction = payload.new;
-          if (!newInteraction) return;
+    const unsubInteractions = subscribeRealtimeInteractions((newInteraction: any) => {
+      if (!newInteraction) return;
 
-          if (newInteraction.type === 'remote_emergency_reset' && newInteraction.payload) {
-            const clean = (newInteraction.payload.cleanHome || {}) as Partial<HomeState>;
-            setHomeState((prev) => ({ ...prev, ...clean }));
-            void syncWidgetData({
-              nextEventDate: '',
-              nextEventTitle: '',
-            });
-            return;
-          }
+      if (newInteraction.type === 'remote_emergency_reset' && newInteraction.payload) {
+        const clean = (newInteraction.payload.cleanHome || {}) as Partial<HomeState>;
+        setHomeState((prev) => ({ ...prev, ...clean }));
+        void syncWidgetData({
+          nextEventDate: '',
+          nextEventTitle: '',
+        });
+        return;
+      }
 
-          if (
-            newInteraction.type === 'sync_home_state' &&
-            newInteraction.payload &&
-            newInteraction.sender !== currentProfile
-          ) {
-            applyIncomingHomePayload(newInteraction.payload as HomeState);
-            return;
-          }
+      if (
+        newInteraction.type === 'sync_home_state' &&
+        newInteraction.payload &&
+        newInteraction.sender !== currentProfile
+      ) {
+        applyIncomingHomePayload(newInteraction.payload as HomeState);
+        return;
+      }
 
-          if (
-            newInteraction.type === 'thinking_of_you' &&
-            newInteraction.sender !== currentProfile
-          ) {
-            const senderName = newInteraction.sender === 'Javier' ? 'Javier' : 'Karlita';
-            void notifyHeartbeatInWidget(senderName);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'couple_states' },
-        (payload: any) => {
-          if (
-            payload.new?.state_key === 'sync_home_state' &&
-            payload.new?.payload &&
-            payload.new?.sender !== currentProfile
-          ) {
-            applyIncomingHomePayload(payload.new.payload as HomeState);
-          }
-        }
-      )
-      .subscribe();
+      if (
+        newInteraction.type === 'thinking_of_you' &&
+        newInteraction.sender !== currentProfile
+      ) {
+        const senderName = newInteraction.sender === 'Javier' ? 'Javier' : 'Karlita';
+        void notifyHeartbeatInWidget(senderName);
+      }
+    });
 
-    // 2. Canal de cartas/notitas del día en vivo: actualizar el widget inmediatamente al recibir una carta
-    const msgChannel = supabase
-      .channel('kmrg-live-messages')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
-        (payload: any) => {
-          const newMsg = payload.new;
-          if (!newMsg) return;
-          const partnerRole = currentProfile === 'Karla' ? 'Javier' : 'Karla';
-          const partnerDisplayName = getDisplayName(partnerRole);
-          const todayStr = toLocalDateString(new Date());
+    const unsubCoupleStates = subscribeRealtimeCoupleStates((row: any) => {
+      if (
+        row?.state_key === 'sync_home_state' &&
+        row?.payload &&
+        row?.sender !== currentProfile
+      ) {
+        applyIncomingHomePayload(row.payload as HomeState);
+      }
+    });
 
-          if (newMsg.sender === partnerRole && toLocalDateString(newMsg.scheduled_date) <= todayStr) {
-            setMessage(newMsg);
-            const cleanText = parseLetterContentAndPhoto(newMsg.content).text;
-            void syncWidgetData({
-              noteText: cleanText,
-              noteSender: cleanText ? partnerDisplayName : '',
-            });
-          }
-        }
-      )
-      .subscribe();
+    // 2. Cartas/notitas del día en vivo vía RealtimeHub compartido
+    const unsubMessages = subscribeRealtimeMessages((newMsg: any) => {
+      if (!newMsg) return;
+      const partnerRole = currentProfile === 'Karla' ? 'Javier' : 'Karla';
+      const partnerDisplayName = getDisplayName(partnerRole);
+      const todayStr = toLocalDateString(new Date());
+
+      if (newMsg.sender === partnerRole && toLocalDateString(newMsg.scheduled_date) <= todayStr) {
+        setMessage(newMsg);
+        const cleanText = parseLetterContentAndPhoto(newMsg.content).text;
+        void syncWidgetData({
+          noteText: cleanText,
+          noteSender: cleanText ? partnerDisplayName : '',
+        });
+      }
+    });
 
     return () => {
-      void supabase.removeChannel(channel);
-      void supabase.removeChannel(msgChannel);
+      unsubInteractions();
+      unsubCoupleStates();
+      unsubMessages();
       if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current);
       if (tickleTimeoutRef.current) clearTimeout(tickleTimeoutRef.current);
     };
-  }, [loadData, currentProfile]);
+  }, [loadData, currentProfile, getDisplayName]);
 
   const updateAndSyncHome = async (next: HomeState) => {
     setHomeState(next);
@@ -879,6 +893,7 @@ export const TodayScreen: React.FC = () => {
   };
 
   const triggerPetTickle = (speechMessage?: unknown) => {
+    playGameSound('cute');
     try {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
@@ -1157,7 +1172,6 @@ export const TodayScreen: React.FC = () => {
     const initialFeeling = resolveFeelingType(myMood?.feeling, myMood?.emoji, myMood?.status);
     setTempFeeling(initialFeeling);
     setTempStatus(isAutoGeneratedMoodStatus(myMood?.status) ? '' : (myMood?.status || ''));
-    setTempSong(myMood?.song || '');
     setIsMoodModalOpen(true);
   };
 
@@ -1178,7 +1192,7 @@ export const TodayScreen: React.FC = () => {
           feeling: tempFeeling,
           emoji: finalEmoji,
           status: finalStatus,
-          song: tempSong.trim(),
+          song: '',
           updatedAt: new Date().toISOString(),
         },
       },
@@ -1306,7 +1320,7 @@ export const TodayScreen: React.FC = () => {
 
   return (
     <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: colors.background }]}
+      style={[styles.safeArea, { backgroundColor: 'transparent' }]}
       edges={['top']}
     >
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -1350,6 +1364,7 @@ export const TodayScreen: React.FC = () => {
                   if (message) {
                     triggerLightTap();
                     if (isTodayLetterSealed) {
+                      playGameSound('envelope');
                       setUnsealedLetterIds((prev) => ({ ...prev, [message.id]: true }));
                       setMessage((prev) => (prev ? { ...prev, is_read: true } : prev));
                       void markMessageAsRead(message.id);
@@ -2046,8 +2061,6 @@ export const TodayScreen: React.FC = () => {
         setTempFeeling={setTempFeeling}
         tempStatus={tempStatus}
         setTempStatus={setTempStatus}
-        tempSong={tempSong}
-        setTempSong={setTempSong}
         onSaveMood={handleSaveMood}
       />
 
@@ -2760,17 +2773,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontSize: 9,
     fontWeight: '700',
     color: c.textMuted,
-  },
-  moodSongRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  moodSongChipText: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    color: c.textSecondary,
-    flexShrink: 1,
   },
   moodPersonName: {
     fontSize: 12.5,

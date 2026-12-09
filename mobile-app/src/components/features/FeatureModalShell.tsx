@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { useTheme } from '../../contexts/ThemeContext';
+import { ThemeBackdrop } from '../ThemeBackdrop';
 import { useCoupleFeatures } from '../../contexts/CoupleFeaturesContext';
 import { FONTS } from '../../theme/designSystem';
 import { triggerLightTap } from '../../utils/haptics';
@@ -95,6 +96,7 @@ export const FeatureModalShell: React.FC<ShellProps> = ({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
       <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['bottom']}>
+        <ThemeBackdrop />
         <View {...headerPanResponder.panHandlers}>
           <LinearGradient
             colors={isDark ? ['#231a32', '#141020'] : [primaryColor, colors.primaryDark]}

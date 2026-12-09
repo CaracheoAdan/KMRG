@@ -39,6 +39,7 @@ import {
 } from './src/services/CoupleSyncService';
 import { AppLockGate } from './src/components/features/AppLockGate';
 import { savePushToken } from './src/services/feature/pushTokenService';
+import { preloadGameSounds } from './src/services/gameSoundService';
 import {
   CoupleFeatureKey,
   CoupleFeaturesProvider,
@@ -72,6 +73,10 @@ function MainNavigator() {
   const { openFeature } = useCoupleFeatures();
 
   useEffect(() => {
+    preloadGameSounds();
+  }, []);
+
+  useEffect(() => {
     if (!profile) return;
 
     const navigateToTab = (tab: keyof RootTabParamList) => {
@@ -100,6 +105,9 @@ function MainNavigator() {
           break;
         case 'important_date':
           setTimeout(() => openFeature('important_dates'), 300);
+          break;
+        case 'today_song':
+          setTimeout(() => openFeature('today_song'), 300);
           break;
         case 'game_update':
         case 'game_turn':
@@ -216,7 +224,7 @@ function MainNavigator() {
     colors: {
       ...DefaultTheme.colors,
       primary: primaryColor,
-      background: colors.background,
+      background: 'transparent',
       card: colors.surface,
       text: colors.text,
       border: colors.border,
@@ -224,9 +232,22 @@ function MainNavigator() {
     },
   };
 
+  const linking = {
+    prefixes: ['kmrg://'],
+    config: {
+      screens: {
+        Hoy: 'hoy',
+        Cine: 'cine',
+        Escribir: 'escribir',
+        Juegos: 'juegos',
+        Nosotros: 'nosotros',
+      },
+    },
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <NavigationContainer ref={navigationRef} theme={navTheme}>
+      <NavigationContainer ref={navigationRef} theme={navTheme} linking={linking}>
         <TabNavigator />
       </NavigationContainer>
     </View>
@@ -261,7 +282,7 @@ class RootErrorBoundary extends React.Component<
             { event: 'INSERT', schema: 'public', table: 'interactions' },
             (payload: any) => {
               const item = payload?.new;
-              if (item && (item.type === 'remote_emergency_reset' || item.type === 'sync_home_state')) {
+              if (item && item.type === 'remote_emergency_reset') {
                 void this.handleResetState();
               }
             }

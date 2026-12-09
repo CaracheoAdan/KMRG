@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, Keyboard, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { createBottomTabNavigator, BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,6 +10,7 @@ import { WriteScreen } from '../screens/WriteScreen';
 import { GamesScreen } from '../screens/GamesScreen';
 import { MemoriesScreen } from '../screens/MemoriesScreen';
 import { useTheme } from '../contexts/ThemeContext';
+import { ThemeBackdrop } from '../components/ThemeBackdrop';
 import { useProfile } from '../contexts/ProfileContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTodayMessage, subscribeMessagesCache } from '../services/StorageService';
@@ -98,9 +99,42 @@ export const TabNavigator: React.FC = () => {
     };
   }, [activeProfile, refreshIndicators]);
 
+  const hoyTabButton = useMemo(
+    () =>
+      createAccessibleTabButton(
+        hasUnreadToday ? 'Hoy, carta nueva sin leer' : 'Hoy',
+        'Nuestro rincón de hoy',
+      ),
+    [hasUnreadToday],
+  );
+  const cineTabButton = useMemo(
+    () => createAccessibleTabButton('Cine y Planes', 'Películas y lista de sueños'),
+    [],
+  );
+  const escribirTabButton = useMemo(
+    () => createAccessibleTabButton('Escribir', 'Redactar una carta para tu pareja'),
+    [],
+  );
+  const juegosTabButton = useMemo(
+    () =>
+      createAccessibleTabButton(
+        hasMyGameTurn ? 'Juegos, es tu turno' : 'Juegos',
+        'Minijuegos de pareja',
+      ),
+    [hasMyGameTurn],
+  );
+  const nosotrosTabButton = useMemo(
+    () => createAccessibleTabButton('Nosotros', 'Álbum de fotos y calendario'),
+    [],
+  );
+
+  const bottomInset = Platform.OS === 'ios' ? insets.bottom : 0;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <ThemeBackdrop />
       <Tab.Navigator
+        safeAreaInsets={{ bottom: bottomInset }}
         tabBar={isKeyboardVisible ? () => null : undefined}
         screenListeners={{
           state: () => {
@@ -111,7 +145,7 @@ export const TabNavigator: React.FC = () => {
           headerShown: false,
           freezeOnBlur: true,
           tabBarHideOnKeyboard: true,
-          sceneStyle: { backgroundColor: colors.background },
+          sceneStyle: { backgroundColor: 'transparent' },
           tabBarActiveTintColor: primaryColor,
           tabBarInactiveTintColor: colors.textMuted,
           tabBarStyle: isKeyboardVisible
@@ -120,10 +154,14 @@ export const TabNavigator: React.FC = () => {
                 styles.tabBar,
                 {
                   backgroundColor: colors.surface,
-                  borderColor: colors.border,
+                  borderTopColor: colors.border,
+                  borderBottomWidth: 0,
+                  borderLeftWidth: 0,
+                  borderRightWidth: 0,
                   shadowColor: colors.shadow,
-                  height: 56 + insets.bottom,
-                  paddingBottom: insets.bottom > 0 ? insets.bottom : 4,
+                  height: 56 + bottomInset,
+                  paddingBottom: bottomInset > 0 ? bottomInset : 4,
+                  marginBottom: 0,
                 },
               ],
           animation: 'fade',
@@ -135,10 +173,7 @@ export const TabNavigator: React.FC = () => {
         component={TodayScreen as any}
         options={{
           tabBarLabel: 'Hoy',
-          tabBarButton: createAccessibleTabButton(
-            hasUnreadToday ? 'Hoy, carta nueva sin leer' : 'Hoy',
-            'Nuestro rincón de hoy',
-          ) as any,
+          tabBarButton: hoyTabButton as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -169,7 +204,7 @@ export const TabNavigator: React.FC = () => {
         component={MoviesScreen as any}
         options={{
           tabBarLabel: 'Cine',
-          tabBarButton: createAccessibleTabButton('Cine y Planes', 'Películas y lista de sueños') as any,
+          tabBarButton: cineTabButton as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -192,7 +227,7 @@ export const TabNavigator: React.FC = () => {
         component={WriteScreen as any}
         options={{
           tabBarLabel: 'Escribir',
-          tabBarButton: createAccessibleTabButton('Escribir', 'Redactar una carta para tu pareja') as any,
+          tabBarButton: escribirTabButton as any,
           tabBarIcon: ({ focused }) => (
             <View
               style={[
@@ -222,10 +257,7 @@ export const TabNavigator: React.FC = () => {
         component={GamesScreen as any}
         options={{
           tabBarLabel: 'Juegos',
-          tabBarButton: createAccessibleTabButton(
-            hasMyGameTurn ? 'Juegos, es tu turno' : 'Juegos',
-            'Minijuegos de pareja',
-          ) as any,
+          tabBarButton: juegosTabButton as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -256,7 +288,7 @@ export const TabNavigator: React.FC = () => {
         component={MemoriesScreen as any}
         options={{
           tabBarLabel: 'Nosotros',
-          tabBarButton: createAccessibleTabButton('Nosotros', 'Álbum de fotos y calendario') as any,
+          tabBarButton: nosotrosTabButton as any,
           tabBarIcon: ({ focused, color }) => (
             <View
               style={[
@@ -281,15 +313,16 @@ export const TabNavigator: React.FC = () => {
 const styles = StyleSheet.create({
   tabBar: {
     borderTopWidth: 1,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     paddingTop: 4,
     paddingHorizontal: 6,
-    elevation: 16,
+    elevation: 0,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
   },
   tabBarLabel: {
     fontSize: 10.5,

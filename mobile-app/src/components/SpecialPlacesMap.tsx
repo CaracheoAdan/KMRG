@@ -29,6 +29,7 @@ import {
   applyIncomingRealtimePlacesState,
   DEFAULT_SPECIAL_PLACES,
 } from '../services/CoupleSyncService';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 import { formatDisplayDate, toLocalDateString } from '../services/StorageService';
 import { DatePickerModal } from './DatePickerModal';
 import { FONTS } from '../theme/designSystem';
@@ -304,6 +305,13 @@ export const SpecialPlacesMap: React.FC<Props> = ({ currentProfile, primaryColor
   const syncPlaces = async (nextPlaces: SpecialPlace[]) => {
     setPlaces(nextPlaces);
     await saveSpecialPlacesState(currentProfile, { places: nextPlaces });
+    const senderName = currentProfile === 'Karla' ? 'Karlita' : 'Javier';
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `📍 Mapa de Lugares actualizado`,
+      `${senderName} actualizó sus lugares especiales en Nosotros.`,
+      { type: 'MEMORIES_UPDATE' }
+    );
   };
 
   // Filtrar lugares ordenados cronológicamente
@@ -592,7 +600,7 @@ export const SpecialPlacesMap: React.FC<Props> = ({ currentProfile, primaryColor
   const handleOpenExternalMaps = (place: SpecialPlace) => {
     const query = encodeURIComponent(`${place.title} ${place.address}`);
     const url = Platform.select({
-      ios: `http://maps.apple.com/?q=${query}&ll=${place.latitude},${place.longitude}`,
+      ios: `https://maps.apple.com/?q=${query}&ll=${place.latitude},${place.longitude}`,
       default: `https://www.google.com/maps/search/?api=1&query=${query}`,
     });
     if (url) {

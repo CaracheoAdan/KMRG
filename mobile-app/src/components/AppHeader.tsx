@@ -24,9 +24,15 @@ interface AppHeaderProps {
   /** Se mantiene por compatibilidad; la racha ahora sale de una única fuente de datos. */
   streakCount?: number;
   rightAction?: React.ReactNode;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
 }
 
-export const AppHeader: React.FC<AppHeaderProps> = ({ rightAction }) => {
+export const AppHeader: React.FC<AppHeaderProps> = ({
+  rightAction,
+  onRefresh,
+  isRefreshing = false,
+}) => {
   const { profile, getDisplayName, getAvatarUri } = useProfile();
   const { colors, isDark } = useTheme();
   const { openSidebar, openFeature, homeState: home, hasPendingSidebarNotice } =
@@ -162,6 +168,27 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ rightAction }) => {
                 </>
               )}
             </PressableScale>
+          ) : null}
+
+          {onRefresh ? (
+            <TouchableOpacity
+              onPress={onRefresh}
+              disabled={isRefreshing}
+              activeOpacity={0.7}
+              hitSlop={6}
+              style={[
+                styles.sidebarBtn,
+                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Recargar página"
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="refresh" size={16} color={colors.textSecondary} />
+              )}
+            </TouchableOpacity>
           ) : null}
 
           <TouchableOpacity

@@ -1437,7 +1437,7 @@ export const MemoriesScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: 'transparent' }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
 
       {/* Encabezado Superior con Branding KMRG */}
@@ -1882,7 +1882,7 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: 'transparent',
   },
   header: {
     paddingHorizontal: 16,

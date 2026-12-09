@@ -29,6 +29,8 @@ import {
   deleteCustomDateIdea,
 } from '../../services/feature/dateRouletteService';
 import { saveCoupleEvent, syncNextEventSummaryToHome } from '../../services/feature/eventsService';
+import { notifyPartnerPushByProfile } from '../../services/NotificationService';
+import { playGameSound } from '../../services/gameSoundService';
 import { UserProfile } from '../../types';
 
 const CONCRETE_CATEGORIES: ConcreteDateCategory[] = [
@@ -110,6 +112,7 @@ export const DateRouletteModal: React.FC<FeatureModalProps> = ({ visible, onClos
         const randomItem =
           filteredPool[Math.floor(Math.random() * filteredPool.length)] || finalWinner;
         setPreviewIdea(randomItem);
+        playGameSound('tick');
 
         Animated.sequence([
           Animated.timing(scaleAnim, {
@@ -130,6 +133,15 @@ export const DateRouletteModal: React.FC<FeatureModalProps> = ({ visible, onClos
         setPreviewIdea(finalWinner);
         setWinnerIdea(finalWinner);
         setSpinning(false);
+        playGameSound('success');
+
+        const senderName = activeProfile === 'Karla' ? 'Karlita' : 'Javier';
+        void notifyPartnerPushByProfile(
+          activeProfile,
+          '🎲 Ruleta de Citas',
+          `${senderName} giró la ruleta y salió: "${finalWinner.emoji} ${finalWinner.title}"`,
+          { type: 'DATE_ROULETTE_SPIN', ideaId: finalWinner.id }
+        );
 
         Animated.sequence([
           Animated.spring(scaleAnim, {
@@ -201,6 +213,13 @@ export const DateRouletteModal: React.FC<FeatureModalProps> = ({ visible, onClos
       await loadIdeas();
       setWinnerIdea(created);
       setPreviewIdea(created);
+      const senderName = activeProfile === 'Karla' ? 'Karlita' : 'Javier';
+      void notifyPartnerPushByProfile(
+        activeProfile,
+        '✨ Nueva idea de cita',
+        `${senderName} agregó "${created.emoji} ${created.title}" a la Ruleta de Citas.`,
+        { type: 'DATE_ROULETTE_IDEA_ADDED', ideaId: created.id }
+      );
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'No se pudo guardar la idea.');
     }

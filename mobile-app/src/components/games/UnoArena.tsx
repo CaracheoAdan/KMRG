@@ -302,8 +302,9 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
   // Permite pescar falta en cualquier momento mientras al rival le quede 1 carta y no haya cantado UNO
   const canCatchPartner = partnerHasUno && !calledUnoPartner && isPlaying;
   const canShoutUno = myHand.length <= 2 && isPlaying;
-  const canDraw = isMyTurn && isPlaying && !hasDrawnThisTurn;
-  const canPassAfterDraw = isMyTurn && isPlaying && hasDrawnThisTurn && Boolean(onPassTurn);
+  // Regla de comer hasta poder tirar: permite comer tantas cartas como haga falta mientras no haya jugada válida
+  const canDraw = isMyTurn && isPlaying && !canPlayAny && deckCount > 0;
+  const canPassAfterDraw = isMyTurn && isPlaying && !canPlayAny && deckCount === 0 && Boolean(onPassTurn);
 
   const arrowTranslateX = arrowSpinAnim.interpolate({
     inputRange: [0, 0.5, 1],
@@ -467,7 +468,6 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
               onPress={() => {
                 if (canDraw) {
                   triggerGameHaptic('medium');
-                  setLocalHasDrawn(true);
                   onDrawCard();
                 }
               }}
@@ -596,13 +596,12 @@ export const UnoArena: React.FC<UnoArenaProps> = ({
                 disabled={!canDraw}
                 onPress={() => {
                   triggerGameHaptic('medium');
-                  setLocalHasDrawn(true);
                   onDrawCard();
                 }}
                 activeOpacity={0.8}
               >
                 <Ionicons name="albums-outline" size={15} color="#ffffff" />
-                <Text style={styles.dockActionBtnText}>Robar</Text>
+                <Text style={styles.dockActionBtnText}>Comer</Text>
               </TouchableOpacity>
             )}
 

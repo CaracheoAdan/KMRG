@@ -53,7 +53,7 @@
               "description": "Nuestros días juntos, la notita del día y aviso de latidos de amor.",
               "resizeMode": "horizontal|vertical",
               "widgetCategory": "home_screen|keyguard",
-              "updatePeriodMillis": 900000
+              "updatePeriodMillis": 1800000
             },
             {
               "name": "KmrgMiniWidget",
@@ -65,7 +65,7 @@
               "description": "Contador de días juntos y aviso de latidos.",
               "resizeMode": "horizontal|vertical",
               "widgetCategory": "home_screen|keyguard",
-              "updatePeriodMillis": 900000
+              "updatePeriodMillis": 1800000
             }
           ]
         }
@@ -87,12 +87,13 @@
         "expo-build-properties",
         {
           "android": {
-            "enableMinifyInReleaseBuilds": false,
+            "enableMinifyInReleaseBuilds": true,
             "extraProguardRules": "-keep class androidx.work.** { *; }\n-keep class androidx.room.** { *; }\n-keep class * extends androidx.room.RoomDatabase { *; }\n-keep class * extends androidx.work.InputMerger { <init>(); }\n-keep class * extends androidx.work.Worker { <init>(...); }\n-keep class * extends androidx.work.ListenableWorker { <init>(...); }\n-keep class com.caverock.androidsvg.** { *; }"
           }
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-audio"
     ],
     "extra": {
       "eas": {

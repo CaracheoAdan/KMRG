@@ -9,14 +9,21 @@ import {
   Dimensions,
   Image,
 } from 'react-native';
-import { DominoPlacedTile, DominoTile } from '../../types';
+import { DominoPlacedTile, DominoState, DominoTile } from '../../types';
 import { Ionicons } from '../ui/Icon';
 import { triggerGameHaptic } from '../../theme/gamesTheme';
-import { canPlayTile, calculateHandPips, getPlayableTiles, DOMINO_TARGET_SCORE } from './domino/dominoLogic';
+import {
+  canPlayTile,
+  calculateHandPips,
+  getPlayableTiles,
+  DOMINO_TARGET_SCORE,
+  DOMINO_INITIAL_HAND_SIZE,
+} from './domino/dominoLogic';
 import { useProfile } from '../../contexts/ProfileContext';
 import { useTheme } from '../../contexts/ThemeContext';
 
 export interface DominoArenaProps {
+  phase?: DominoState['phase'];
   myHand: DominoTile[];
   partnerTileCount: number;
   boneyardCount: number;
@@ -31,6 +38,7 @@ export interface DominoArenaProps {
   isPlaying: boolean;
   lastAction?: string | null;
   primaryColor?: string;
+  onPickInitialTile?: (tileIndex: number) => void;
   onPlayTile: (tile: DominoTile, side: 'left' | 'right') => void;
   onDrawBoneyard: () => void;
   onPassTurn: () => void;
@@ -197,6 +205,7 @@ export const DominoTileView: React.FC<{
 // ARENA PRINCIPAL DOMINÓ
 // =========================================================================
 export const DominoArena: React.FC<DominoArenaProps> = ({
+  phase = 'playing',
   myHand,
   partnerTileCount,
   boneyardCount,
@@ -211,6 +220,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
   isPlaying,
   lastAction,
   primaryColor = '#6366f1',
+  onPickInitialTile,
   onPlayTile,
   onDrawBoneyard,
   onPassTurn,
@@ -254,12 +264,16 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
     });
   }, [myHand, isHandSorted]);
 
+  const isPicking = phase === 'picking';
+  const myNeedToPick = Math.max(0, DOMINO_INITIAL_HAND_SIZE - myHand.length);
+  const canPickNow = isPicking && myNeedToPick > 0 && boneyardCount > 0;
+
   const playableTiles = getPlayableTiles(myHand, openLeft, openRight);
   const canPlayAny = playableTiles.length > 0;
   const myPips = calculateHandPips(myHand);
 
-  const canDraw = isMyTurn && isPlaying && !canPlayAny && boneyardCount > 0;
-  const canPass = isMyTurn && isPlaying && !canPlayAny && boneyardCount === 0;
+  const canDraw = !isPicking && isMyTurn && isPlaying && !canPlayAny && boneyardCount > 0;
+  const canPass = !isPicking && isMyTurn && isPlaying && !canPlayAny && boneyardCount === 0;
 
   useEffect(() => {
     if (!isMyTurn) {
@@ -441,7 +455,51 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
             </View>
           )}
 
-          {/* Lienzo central de la cadena con giro en serpiente (boustrophedon) */}
+          {/* Lienzo central: mesa de fichas volteadas en fase picking o cadena en playing */}
+          {isPicking ? (
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.pickingTableContent}
+            >
+              <View style={styles.pickingBanner}>
+                <Ionicons
+                  name={canPickNow ? 'hand-left-outline' : 'checkmark-circle'}
+                  size={15}
+                  color={canPickNow ? '#fef08a' : '#86efac'}
+                />
+                <Text style={styles.pickingBannerText}>
+                  {canPickNow
+                    ? `Recoge tus fichas volteadas (${myHand.length}/${DOMINO_INITIAL_HAND_SIZE})`
+                    : `¡Listo! Esperando a ${partnerDisplayName} (${partnerTileCount}/${DOMINO_INITIAL_HAND_SIZE})...`}
+                </Text>
+              </View>
+
+              <View style={styles.pickingGrid}>
+                {Array.from({ length: boneyardCount }).map((_, idx) => (
+                  <TouchableOpacity
+                    key={`face-down-${idx}`}
+                    disabled={!canPickNow}
+                    activeOpacity={0.75}
+                    onPress={() => {
+                      if (!canPickNow || !onPickInitialTile) return;
+                      triggerGameHaptic('selection');
+                      onPickInitialTile(idx);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Recoger ficha volteada ${idx + 1}`}
+                    style={[
+                      styles.faceDownTile,
+                      !canPickNow && styles.faceDownTileDisabled,
+                    ]}
+                  >
+                    <View style={styles.faceDownInnerBorder}>
+                      <View style={styles.faceDownPin} />
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+          ) : (
           <ScrollView
             ref={boardScrollRef}
             horizontal={snakeRows.length <= 1}
@@ -602,6 +660,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
               </View>
             )}
           </ScrollView>
+          )}
 
           {/* Registro de la última jugada debajo de la mesa */}
           {lastAction ? (
@@ -629,7 +688,9 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
         <View style={styles.dockHeader}>
           <View style={styles.dockTitleGroup}>
             <Text style={[styles.dockTitle, { color: colors.text }]} numberOfLines={1}>
-              Fichas ({myHand.length})
+              {isPicking
+                ? `Tus fichas (${myHand.length}/${DOMINO_INITIAL_HAND_SIZE})`
+                : `Fichas (${myHand.length})`}
             </Text>
             <Text style={[styles.dockPips, { color: colors.textMuted }]} numberOfLines={1}>
               {myPips} pts
@@ -697,9 +758,15 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
           style={styles.handScrollView}
           contentContainerStyle={styles.handTilesRow}
         >
-          {displayedHand.map((tile) => {
+          {displayedHand.length === 0 && isPicking ? (
+            <View style={styles.emptyPickingDock}>
+              <Text style={[styles.emptyPickingDockText, { color: colors.textMuted }]}>
+                Toca las fichas volteadas en la mesa para recoger tus {DOMINO_INITIAL_HAND_SIZE} fichas
+              </Text>
+            </View>
+          ) : displayedHand.map((tile) => {
             const playCheck = canPlayTile(tile, openLeft, openRight);
-            const isPlayable = isMyTurn && isPlaying && playCheck.canPlayAny;
+            const isPlayable = !isPicking && isMyTurn && isPlaying && playCheck.canPlayAny;
 
             return (
               <View key={`my-tile-${tile.id}`} style={styles.handTileBox}>
@@ -708,7 +775,7 @@ export const DominoArena: React.FC<DominoArenaProps> = ({
                   rightValue={tile.right}
                   orientation="vertical"
                   isPlayable={isPlayable}
-                  isMyTurn={isMyTurn}
+                  isMyTurn={isPicking ? false : isMyTurn}
                   scale={handTileScale}
                   onPress={isPlayable ? () => handleTilePress(tile) : undefined}
                 />
@@ -1301,5 +1368,83 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 13,
     fontWeight: '600',
+  },
+  pickingTableContent: {
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    gap: 10,
+  },
+  pickingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.36)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  pickingBannerText: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pickingGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 7,
+    maxWidth: 320,
+  },
+  faceDownTile: {
+    width: 34,
+    height: 54,
+    borderRadius: 7,
+    backgroundColor: '#f5efe6',
+    borderWidth: 1.5,
+    borderColor: '#d6c7b2',
+    padding: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  faceDownTileDisabled: {
+    opacity: 0.52,
+  },
+  faceDownInnerBorder: {
+    flex: 1,
+    width: '100%',
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#cbb79c',
+    backgroundColor: '#ede3d4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  faceDownPin: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#b48a54',
+  },
+  emptyPickingDock: {
+    flex: 1,
+    minWidth: SCREEN_W - 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 18,
+  },
+  emptyPickingDockText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    textAlign: 'center',
   },
 });

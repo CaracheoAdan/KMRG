@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from './ui/Icon';
 import { useTheme } from '../contexts/ThemeContext';
+import { ThemeBackdrop } from './ThemeBackdrop';
 import { MovieItem, MovieMatchSession, MovieMatchVote, UserProfile } from '../types';
 import {
   castMovieMatchVote,
@@ -23,6 +24,8 @@ import {
   undoMovieMatchVote,
 } from '../services/feature/movieMatchLogic';
 import { triggerCelebrationHaptic, triggerLightTap } from '../utils/haptics';
+import { playGameSound } from '../services/gameSoundService';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 
 interface MovieMatchModalProps {
   visible: boolean;
@@ -83,9 +86,17 @@ export const MovieMatchModal: React.FC<MovieMatchModalProps> = ({
     onUpdateSession(next);
     if (isMatch) {
       triggerCelebrationHaptic();
+      playGameSound('victory');
       setRecentMatch(currentMovie);
+      void notifyPartnerPushByProfile(
+        currentProfile,
+        '🎬 ¡Match de Película!',
+        `¡Ambos eligieron "${currentMovie.title}" para ver juntos!`,
+        { type: 'MOVIE_UPDATE', movieId: currentMovie.id }
+      );
     } else {
       triggerLightTap();
+      playGameSound('tap');
     }
   };
 
@@ -121,6 +132,7 @@ export const MovieMatchModal: React.FC<MovieMatchModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+        <ThemeBackdrop />
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <View style={styles.headerLeft}>
             <View style={[styles.headerIcon, { backgroundColor: `${primaryColor}18` }]}>

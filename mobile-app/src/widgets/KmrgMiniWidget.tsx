@@ -13,17 +13,19 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
   daysTogether,
   anniversaryDate,
   accentColor,
+  themeMaterial,
+  isDark,
   streakActive,
   hasNewHeart,
   heartSender,
   petAccessory,
+  partnerMoodEmoji,
 }) => {
   const { totalDays, breakdown } = computeTimeTogether(anniversaryDate, daysTogether);
-  const palette = getWidgetPalette(accentColor);
+  const palette = getWidgetPalette(accentColor, themeMaterial || 'clasico', isDark === true);
   const milestone = isMilestone(totalDays);
-  // Si no se especifica streakActive, se asume activo si hay días acumulados
   const isFlameActive = streakActive !== false;
-  const flameSvg = getFlameSvg(isFlameActive, milestone ? 28 : 24);
+  const flameSvg = getFlameSvg(isFlameActive, milestone ? 27 : 23);
   const flameTextColor = isFlameActive ? palette.flameActive : palette.flameInactive;
   const pochitoSvg = getPochitoPeekingSvg(palette.accentHex, milestone, 120, 44, petAccessory || 'none');
 
@@ -37,6 +39,8 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
           to: palette.beamTo,
           orientation: 'TOP_BOTTOM',
         },
+        borderColor: palette.outerBorder,
+        borderWidth: palette.outerBorderWidth,
         borderRadius: 26,
         paddingHorizontal: 8,
         paddingTop: 8,
@@ -47,7 +51,7 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
       }}
       clickAction="OPEN_APP"
     >
-      {/* 1. Marca KMRG sutil arriba */}
+      {/* 1. Marca KMRG + emoción actual de la pareja */}
       <FlexWidget
         style={{
           width: 'match_parent',
@@ -57,17 +61,17 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
         }}
       >
         <TextWidget
-          text="KMRG"
+          text={partnerMoodEmoji?.trim() ? `KMRG · ${partnerMoodEmoji.trim()}` : 'KMRG'}
           style={{
             fontSize: 9.5,
-            fontWeight: '700',
+            fontWeight: '800',
             color: palette.textSecondary,
-            letterSpacing: 2,
+            letterSpacing: 1.8,
           }}
         />
       </FlexWidget>
 
-      {/* 2. Protagonista: Racha tipo Duolingo (Llama + Días juntos) */}
+      {/* 2. Protagonista: Racha + Días juntos */}
       <FlexWidget
         style={{
           flexDirection: 'column',
@@ -85,15 +89,15 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
           <SvgWidget
             svg={flameSvg}
             style={{
-              width: milestone ? 28 : 24,
-              height: milestone ? 28 : 24,
+              width: milestone ? 27 : 23,
+              height: milestone ? 27 : 23,
               marginRight: 4,
             }}
           />
           <TextWidget
             text={`${totalDays}`}
             style={{
-              fontSize: milestone ? 35 : 32,
+              fontSize: milestone ? 34 : 31,
               fontWeight: '900',
               color: flameTextColor,
               textAlign: 'center',
@@ -105,17 +109,17 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
           text="días juntos"
           style={{
             fontSize: 9.5,
-            fontWeight: '600',
+            fontWeight: '700',
             color: palette.textSecondary,
             textAlign: 'center',
             marginTop: 1,
           }}
         />
 
-        {/* Chip discreto: Hito o desglose */}
+        {/* Chip de desglose o hito */}
         <FlexWidget
           style={{
-            backgroundColor: milestone ? 'rgba(245, 158, 11, 0.25)' : palette.chipBg,
+            backgroundColor: milestone ? 'rgba(245, 158, 11, 0.24)' : palette.chipBg,
             borderColor: milestone ? '#F59E0B' : palette.chipBorder,
             borderWidth: 0.8,
             borderRadius: 12,
@@ -126,11 +130,15 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
           }}
         >
           <TextWidget
-            text={milestone ? `¡${totalDays} días juntos!` : breakdown}
+            text={milestone ? `¡${totalDays} días!` : breakdown}
             style={{
               fontSize: 8.5,
-              fontWeight: '700',
-              color: milestone ? '#FDE047' : palette.accentLight,
+              fontWeight: '800',
+              color: milestone
+                ? palette.isLightSurface
+                  ? '#b45309'
+                  : '#FDE047'
+                : palette.accentLight,
               textAlign: 'center',
             }}
             maxLines={1}
@@ -141,15 +149,15 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
         {hasNewHeart && (
           <FlexWidget
             style={{
-              backgroundColor: palette.flameActive,
-              borderRadius: 8,
-              paddingHorizontal: 6,
-              paddingVertical: 1.5,
+              backgroundColor: palette.accentHex,
+              borderRadius: 9,
+              paddingHorizontal: 7,
+              paddingVertical: 2,
               marginTop: 3,
             }}
           >
             <TextWidget
-              text={`¡Latido de ${heartSender || 'amor'}!`}
+              text={`💓 ${heartSender || 'Latido'}`}
               style={{
                 fontSize: 8,
                 fontWeight: '800',
@@ -161,7 +169,7 @@ export const KmrgMiniWidget: React.FC<KmrgWidgetData> = ({
         )}
       </FlexWidget>
 
-      {/* 3. Base: Pochito asomándose desde el borde inferior con destellos */}
+      {/* 3. Base: Pochito asomándose desde el borde inferior */}
       <FlexWidget
         style={{
           width: 'match_parent',

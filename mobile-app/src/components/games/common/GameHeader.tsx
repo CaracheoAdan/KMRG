@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -7,11 +7,17 @@ import {
   Animated,
   Image,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../../ui/Icon';
 import { GameIconId, GameVectorIcon } from './GameCustomIcons';
 import { GAMES_THEME, triggerGameHaptic } from '../../../theme/gamesTheme';
+import {
+  isGameSoundsEnabled,
+  subscribeGameSoundsEnabled,
+  toggleGameSoundsEnabled,
+} from '../../../services/gameSoundService';
 import { UserProfile } from '../../../types';
 import { useProfile } from '../../../contexts/ProfileContext';
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -31,6 +37,8 @@ interface GameHeaderProps {
   currentTurnPlayer?: UserProfile | 'w' | 'b' | 'Empate' | null;
   onBack: () => void;
   onReset: () => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   onPressScore?: (player?: 'all' | 'Karla' | 'Javier') => void;
   primaryColor?: string;
   simplifiedHeader?: boolean;
@@ -60,6 +68,8 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
   currentTurnPlayer,
   onBack,
   onReset,
+  onRefresh,
+  isRefreshing = false,
   onPressScore,
   primaryColor,
   simplifiedHeader = false,
@@ -67,8 +77,13 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
   partnerInSameGame = false,
 }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const [soundOn, setSoundOn] = useState<boolean>(() => isGameSoundsEnabled());
   const { getDisplayName, getAvatarUri } = useProfile();
   const { colors, isDark } = useTheme();
+
+  useEffect(() => {
+    return subscribeGameSoundsEnabled(setSoundOn);
+  }, []);
 
   const resolvedGameId = resolveGameId(gameId, title);
   const accentColor = primaryColor || colors.primary || GAMES_THEME.colors.coral;
@@ -149,24 +164,73 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
           </View>
         </View>
 
-        <TouchableOpacity
-          onPress={() => {
-            void triggerGameHaptic('medium');
-            onReset();
-          }}
-          style={[
-            styles.headerResetPill,
-            {
-              backgroundColor: 'rgba(255,255,255,0.2)',
-              borderColor: 'rgba(255,255,255,0.34)',
-            },
-          ]}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityLabel="Reiniciar partida"
-        >
-          <Ionicons name="reload" size={14} color="#ffffff" />
-          <Text style={[styles.headerResetPillText, { color: '#ffffff' }]}>Reiniciar</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity
+            onPress={() => {
+              void triggerGameHaptic('light');
+              void toggleGameSoundsEnabled();
+            }}
+            style={[
+              styles.circleBtn,
+              {
+                backgroundColor: soundOn ? 'rgba(255,255,255,0.2)' : 'rgba(239,68,68,0.36)',
+                borderColor: soundOn ? 'rgba(255,255,255,0.34)' : 'rgba(254,202,202,0.75)',
+              },
+            ]}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel={soundOn ? 'Silenciar sonidos de juegos' : 'Activar sonidos de juegos'}
+          >
+            <Ionicons
+              name={soundOn ? 'volume-high-outline' : 'volume-mute-outline'}
+              size={15}
+              color={soundOn ? '#ffffff' : '#fecaca'}
+            />
+          </TouchableOpacity>
+
+          {onRefresh && (
+            <TouchableOpacity
+              onPress={() => {
+                void triggerGameHaptic('light');
+                onRefresh();
+              }}
+              disabled={isRefreshing}
+              style={[
+                styles.circleBtn,
+                {
+                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  borderColor: 'rgba(255,255,255,0.34)',
+                },
+              ]}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Recargar estado de la partida"
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Ionicons name="sync" size={14} color="#ffffff" />
+              )}
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            onPress={() => {
+              void triggerGameHaptic('medium');
+              onReset();
+            }}
+            style={[
+              styles.headerResetPill,
+              {
+                backgroundColor: 'rgba(255,255,255,0.2)',
+                borderColor: 'rgba(255,255,255,0.34)',
+              },
+            ]}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel="Reiniciar partida"
+          >
+            <Ionicons name="reload" size={14} color="#ffffff" />
+            <Text style={[styles.headerResetPillText, { color: '#ffffff' }]}>Reiniciar</Text>
+          </TouchableOpacity>
+        </View>
       </LinearGradient>
     );
   }
@@ -352,6 +416,55 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Botón Activar / Silenciar Sonidos */}
+        <TouchableOpacity
+          onPress={() => {
+            void triggerGameHaptic('light');
+            void toggleGameSoundsEnabled();
+          }}
+          style={[
+            styles.circleBtn,
+            {
+              backgroundColor: soundOn ? 'rgba(255,255,255,0.2)' : 'rgba(239,68,68,0.36)',
+              borderColor: soundOn ? 'rgba(255,255,255,0.34)' : 'rgba(254,202,202,0.75)',
+            },
+          ]}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityLabel={soundOn ? 'Silenciar sonidos de juegos' : 'Activar sonidos de juegos'}
+        >
+          <Ionicons
+            name={soundOn ? 'volume-high-outline' : 'volume-mute-outline'}
+            size={15}
+            color={soundOn ? '#ffffff' : '#fecaca'}
+          />
+        </TouchableOpacity>
+
+        {/* Botón Recargar / Sincronizar Partida */}
+        {onRefresh && (
+          <TouchableOpacity
+            onPress={() => {
+              void triggerGameHaptic('light');
+              onRefresh();
+            }}
+            disabled={isRefreshing}
+            style={[
+              styles.circleBtn,
+              {
+                backgroundColor: 'rgba(255,255,255,0.2)',
+                borderColor: 'rgba(255,255,255,0.34)',
+              },
+            ]}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel="Recargar estado de la partida"
+          >
+            {isRefreshing ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Ionicons name="sync" size={15} color="#ffffff" />
+            )}
+          </TouchableOpacity>
+        )}
 
         {/* Botón Reiniciar Partida */}
         <TouchableOpacity

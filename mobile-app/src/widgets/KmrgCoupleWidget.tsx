@@ -3,6 +3,7 @@ import { FlexWidget, TextWidget, SvgWidget } from 'react-native-android-widget';
 import {
   KmrgWidgetData,
   computeTimeTogether,
+  formatNextEvent,
   getWidgetPalette,
   getFlameSvg,
   getPochitoPeekingSvg,
@@ -12,29 +13,50 @@ import {
   BRUSH_WHITE_SVG,
 } from './types';
 
+function colorizeSvg(svg: string, color: string): string {
+  return svg.replace(/#ffffff/gi, color);
+}
+
 export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
   daysTogether,
   anniversaryDate,
   noteText,
   noteSender,
+  nextEventTitle,
+  nextEventDate,
   accentColor,
+  themeMaterial,
+  isDark,
   streakActive,
   hasNewHeart,
   heartSender,
   isDoodleNote,
   petAccessory,
+  partnerName,
+  partnerMoodEmoji,
+  partnerMoodLabel,
 }) => {
   const { totalDays } = computeTimeTogether(anniversaryDate, daysTogether);
-  const palette = getWidgetPalette(accentColor);
+  const palette = getWidgetPalette(accentColor, themeMaterial || 'clasico', isDark === true);
   const milestone = isMilestone(totalDays);
   const isFlameActive = streakActive !== false;
-  const flameSvg = getFlameSvg(isFlameActive, 20);
+  const flameSvg = getFlameSvg(isFlameActive, 19);
   const flameTextColor = isFlameActive ? palette.flameActive : palette.flameInactive;
   const cleanNote = noteText?.trim() || '';
-  const displaySender = noteSender?.trim() || 'Tu amor';
+  const displaySender = noteSender?.trim() || partnerName?.trim() || 'Tu amor';
   const hasNote = cleanNote.length > 0;
-  // Pochito asomándose discretamente en la esquina inferior izquierda con su accesorio puesto
-  const pochitoSvg = getPochitoPeekingSvg(palette.accentHex, milestone, 84, 34, petAccessory || 'none');
+  const nextEvent = formatNextEvent(nextEventTitle, nextEventDate);
+  const hasPartnerMood = Boolean(partnerMoodEmoji?.trim() && partnerMoodLabel?.trim());
+
+  const iconTint = palette.isLightSurface ? palette.accentHex : '#ffffff';
+  const noteIconSvg = colorizeSvg(isDoodleNote ? BRUSH_WHITE_SVG : ENVELOPE_WHITE_SVG, iconTint);
+  const heartActionIconSvg = colorizeSvg(
+    HEART_WHITE_SVG,
+    hasNewHeart ? '#ffffff' : palette.isLightSurface ? palette.accentHex : '#ffffff'
+  );
+
+  // Pochito asomándose discretamente en la esquina inferior izquierda con su accesorio real
+  const pochitoSvg = getPochitoPeekingSvg(palette.accentHex, milestone, 82, 34, petAccessory || 'none');
 
   return (
     <FlexWidget
@@ -46,6 +68,8 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
           to: palette.beamTo,
           orientation: 'TOP_BOTTOM',
         },
+        borderColor: palette.outerBorder,
+        borderWidth: palette.outerBorderWidth,
         borderRadius: 26,
         paddingHorizontal: 12,
         paddingTop: 10,
@@ -56,7 +80,7 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
       clickAction="OPEN_APP"
       clickActionData={{ feature: isDoodleNote ? 'napkin_doodle' : 'home' }}
     >
-      {/* 1. Fila superior: Llama + días a la izquierda, KMRG sutil a la derecha */}
+      {/* 1. Fila superior: Llama + días a la izquierda, Estado de pareja (o KMRG) a la derecha */}
       <FlexWidget
         style={{
           width: 'match_parent',
@@ -65,40 +89,39 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
           justifyContent: 'space-between',
         }}
       >
-        {/* Llama + Días juntos */}
         <FlexWidget
           style={{
             flexDirection: 'row',
             alignItems: 'center',
           }}
         >
-          <SvgWidget svg={flameSvg} style={{ width: 20, height: 20, marginRight: 4 }} />
+          <SvgWidget svg={flameSvg} style={{ width: 19, height: 19, marginRight: 4 }} />
           <TextWidget
             text={`${totalDays}`}
             style={{
-              fontSize: 19,
+              fontSize: 18.5,
               fontWeight: '900',
               color: flameTextColor,
             }}
           />
           <TextWidget
-            text=" días juntos"
+            text=" días"
             style={{
-              fontSize: 12.5,
-              fontWeight: '600',
+              fontSize: 12,
+              fontWeight: '700',
               color: palette.textSecondary,
             }}
           />
           {milestone && (
             <FlexWidget
               style={{
-                backgroundColor: 'rgba(245, 158, 11, 0.25)',
+                backgroundColor: 'rgba(245, 158, 11, 0.24)',
                 borderColor: '#F59E0B',
                 borderWidth: 0.8,
                 borderRadius: 8,
                 paddingHorizontal: 5,
                 paddingVertical: 1,
-                marginLeft: 6,
+                marginLeft: 5,
               }}
             >
               <TextWidget
@@ -106,26 +129,51 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
                 style={{
                   fontSize: 8.5,
                   fontWeight: '800',
-                  color: '#FDE047',
+                  color: palette.isLightSurface ? '#b45309' : '#FDE047',
                 }}
               />
             </FlexWidget>
           )}
         </FlexWidget>
 
-        {/* Logo KMRG sutil en blanco al 70% */}
-        <TextWidget
-          text="KMRG"
-          style={{
-            fontSize: 11,
-            fontWeight: '700',
-            color: palette.textSecondary,
-            letterSpacing: 2,
-          }}
-        />
+        {hasPartnerMood ? (
+          <FlexWidget
+            style={{
+              backgroundColor: palette.chipBg,
+              borderColor: palette.chipBorder,
+              borderWidth: 0.8,
+              borderRadius: 11,
+              paddingHorizontal: 8,
+              paddingVertical: 2.5,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            <TextWidget
+              text={`${partnerMoodEmoji} ${partnerMoodLabel}`}
+              style={{
+                fontSize: 9.5,
+                fontWeight: '800',
+                color: palette.accentLight,
+              }}
+              maxLines={1}
+              truncate="END"
+            />
+          </FlexWidget>
+        ) : (
+          <TextWidget
+            text="KMRG"
+            style={{
+              fontSize: 10.5,
+              fontWeight: '800',
+              color: palette.textSecondary,
+              letterSpacing: 2,
+            }}
+          />
+        )}
       </FlexWidget>
 
-      {/* 2. Centro: Tarjeta de la notita (PROTAGONISTA) */}
+      {/* 2. Centro: Tarjeta de la notita + próxima cita */}
       <FlexWidget
         style={{
           width: 'match_parent',
@@ -134,83 +182,113 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
           borderColor: palette.cardBorder,
           borderWidth: 1,
           borderRadius: 16,
-          paddingHorizontal: 12,
-          paddingVertical: 8,
-          marginVertical: 4,
+          paddingHorizontal: 11,
+          paddingVertical: 7,
+          marginVertical: 5,
           flexDirection: 'column',
           justifyContent: 'space-between',
         }}
       >
-        {/* Encabezado interno con icono de sobre */}
         <FlexWidget
           style={{
             width: 'match_parent',
             flexDirection: 'row',
             alignItems: 'center',
-            marginBottom: 2,
+            justifyContent: 'space-between',
           }}
         >
-          <SvgWidget svg={isDoodleNote ? BRUSH_WHITE_SVG : ENVELOPE_WHITE_SVG} style={{ width: 12, height: 12, marginRight: 4 }} />
-          <TextWidget
-            text={isDoodleNote ? 'Notita dibujada 🎨' : 'Notita de hoy'}
-            style={{
-              fontSize: 10,
-              fontWeight: '700',
-              color: palette.accentLight,
-              letterSpacing: 0.5,
-            }}
-          />
+          <FlexWidget style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <SvgWidget svg={noteIconSvg} style={{ width: 11.5, height: 11.5, marginRight: 4 }} />
+            <TextWidget
+              text={isDoodleNote ? 'Notita dibujada 🎨' : 'Notita de hoy'}
+              style={{
+                fontSize: 9.5,
+                fontWeight: '800',
+                color: palette.accentLight,
+                letterSpacing: 0.4,
+              }}
+            />
+          </FlexWidget>
+
+          {hasNote && (
+            <TextWidget
+              text={isDoodleNote ? `Por ${displaySender}` : `De ${displaySender}`}
+              style={{
+                fontSize: 9,
+                fontWeight: '700',
+                color: palette.textSecondary,
+              }}
+              maxLines={1}
+            />
+          )}
         </FlexWidget>
 
-        {/* Frase en serif itálica destacada */}
         <TextWidget
           text={
             isDoodleNote
-              ? `“${cleanNote.replace(/^🎨\s*/, '')}”\n✨ Toca para ver el dibujo`
+              ? `“${cleanNote.replace(/^🎨\s*/, '')}” · Toca para ver`
               : hasNote
               ? `“${cleanNote}”`
-              : '“Aún no hay notita de hoy. Escríbele una”'
+              : '“Aún no hay notita de hoy. Escríbele algo bonito”'
           }
           style={{
-            fontSize: 14,
+            fontSize: 13.5,
             fontFamily: 'serif',
             fontStyle: 'italic',
             fontWeight: hasNote ? '500' : '400',
             color: hasNote ? palette.textPrimary : palette.textSecondary,
-            lineHeight: 18,
+            lineHeight: 17,
           }}
-          maxLines={3}
+          maxLines={nextEvent.hasEvent ? 2 : 3}
           truncate="END"
         />
 
-        {/* Autor abajo a la derecha */}
-        <FlexWidget
-          style={{
-            width: 'match_parent',
-            flexDirection: 'row',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-          }}
-        >
-          <TextWidget
-            text={
-              hasNote
-                ? isDoodleNote
-                  ? `Dibujado por: ${displaySender}`
-                  : `De: ${displaySender}`
-                : 'Escribir notita →'
-            }
+        {nextEvent.hasEvent ? (
+          <FlexWidget
             style={{
-              fontSize: 9.5,
-              fontWeight: '600',
-              color: hasNote ? palette.textSecondary : palette.accentLight,
-              textAlign: 'right',
+              width: 'match_parent',
+              backgroundColor: palette.chipBg,
+              borderRadius: 8,
+              paddingHorizontal: 7,
+              paddingVertical: 2.5,
+              flexDirection: 'row',
+              alignItems: 'center',
             }}
-          />
-        </FlexWidget>
+          >
+            <TextWidget
+              text={`📅 ${nextEvent.text}`}
+              style={{
+                fontSize: 9,
+                fontWeight: '700',
+                color: palette.accentLight,
+              }}
+              maxLines={1}
+              truncate="END"
+            />
+          </FlexWidget>
+        ) : !hasNote ? (
+          <FlexWidget
+            style={{
+              width: 'match_parent',
+              flexDirection: 'row',
+              justifyContent: 'flex-end',
+            }}
+          >
+            <TextWidget
+              text="Escribir notita →"
+              style={{
+                fontSize: 9.5,
+                fontWeight: '700',
+                color: palette.accentLight,
+              }}
+            />
+          </FlexWidget>
+        ) : (
+          <FlexWidget style={{ height: 1 }} />
+        )}
       </FlexWidget>
 
-      {/* 3. Pie: Pochito asomándose a la izquierda y 'Toca para abrir' a la derecha */}
+      {/* 3. Pie: Pochito asomándose a la izquierda y botón de Latido a la derecha */}
       <FlexWidget
         style={{
           width: 'match_parent',
@@ -220,7 +298,6 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
           height: 34,
         }}
       >
-        {/* Pochito asomándose discretamente en la esquina sin tapar la notita */}
         <FlexWidget
           style={{
             alignItems: 'flex-start',
@@ -230,20 +307,19 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
           <SvgWidget
             svg={pochitoSvg}
             style={{
-              width: 84,
+              width: 82,
               height: 34,
             }}
           />
         </FlexWidget>
 
-        {/* Si hay latido nuevo, aviso destacado; si no, botón directo para enviar latido sin abrir la app */}
         {hasNewHeart ? (
           <FlexWidget
             style={{
-              backgroundColor: palette.flameActive,
-              borderRadius: 10,
-              paddingHorizontal: 8,
-              paddingVertical: 3,
+              backgroundColor: palette.accentHex,
+              borderRadius: 12,
+              paddingHorizontal: 9,
+              paddingVertical: 4,
               flexDirection: 'row',
               alignItems: 'center',
               marginBottom: 2,
@@ -251,7 +327,7 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
             clickAction="SEND_HEART"
             clickActionData={{ action: 'SEND_HEART' }}
           >
-            <SvgWidget svg={HEART_WHITE_SVG} style={{ width: 10, height: 10, marginRight: 3 }} />
+            <SvgWidget svg={heartActionIconSvg} style={{ width: 10, height: 10, marginRight: 4 }} />
             <TextWidget
               text={`¡Latido de ${heartSender || 'tu amor'}!`}
               style={{
@@ -266,10 +342,10 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
             style={{
               backgroundColor: palette.chipBg,
               borderColor: palette.chipBorder,
-              borderWidth: 0.8,
-              borderRadius: 10,
-              paddingHorizontal: 8,
-              paddingVertical: 3,
+              borderWidth: 0.9,
+              borderRadius: 12,
+              paddingHorizontal: 9,
+              paddingVertical: 4,
               flexDirection: 'row',
               alignItems: 'center',
               marginBottom: 2,
@@ -277,12 +353,12 @@ export const KmrgCoupleWidget: React.FC<KmrgWidgetData> = ({
             clickAction="SEND_HEART"
             clickActionData={{ action: 'SEND_HEART' }}
           >
-            <SvgWidget svg={HEART_WHITE_SVG} style={{ width: 10, height: 10, marginRight: 4 }} />
+            <SvgWidget svg={heartActionIconSvg} style={{ width: 10, height: 10, marginRight: 4 }} />
             <TextWidget
               text="Enviar latido"
               style={{
                 fontSize: 9.5,
-                fontWeight: '700',
+                fontWeight: '800',
                 color: palette.accentLight,
               }}
             />

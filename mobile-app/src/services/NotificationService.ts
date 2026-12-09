@@ -2,6 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { AppState, AppStateStatus, Platform } from 'react-native';
 import { supabase } from '../config/supabase';
+import {
+  ensureRealtimeHubConnected,
+  subscribeRealtimeDoodles,
+  subscribeRealtimeInteractions,
+  subscribeRealtimeMessages,
+  subscribeRealtimeMilestones,
+  subscribeRealtimeStatus,
+} from './RealtimeHub';
 import { HomeState, UserProfile } from '../types';
 import {
   DEFAULT_GAMES_STATE,
@@ -129,6 +137,8 @@ export const requestNotificationPermissions = async (): Promise<boolean> => {
   }
 };
 
+let cachedNotificationPermissionGranted: boolean | null = null;
+
 /**
  * Muestra una notificación inmediata en la barra de notificaciones del teléfono
  * con deduplicación por eventKey para evitar notificaciones repetidas.
@@ -145,8 +155,10 @@ export const showInstantSystemNotification = async (
       if (!isNew) return false;
     }
 
-    const hasPermission = await requestNotificationPermissions();
-    if (!hasPermission) return false;
+    if (cachedNotificationPermissionGranted !== true) {
+      cachedNotificationPermissionGranted = await requestNotificationPermissions();
+    }
+    if (!cachedNotificationPermissionGranted) return false;
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -303,6 +315,8 @@ export const sendPartnerPushNotification = async (
   };
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
     try {
       const response = await fetch('https://exp.host/--/api/v2/push/send', {
         method: 'POST',
@@ -312,6 +326,7 @@ export const sendPartnerPushNotification = async (
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
+        ...(controller ? { signal: controller.signal } : {}),
       });
 
       const result = await response.json();
@@ -323,6 +338,8 @@ export const sendPartnerPushNotification = async (
       if (attempt === 1) {
         console.warn('[NotificationService] Error enviando push notification:', error);
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   return false;
@@ -1384,95 +1401,69 @@ export function startGlobalPartnerNotificationWatcher(
     } catch {}
   });
 
-  let activeChannel: any = null;
-  const subscribeRealtimeChannel = () => {
-    if (activeChannel) {
-      try {
-        void supabase.removeChannel(activeChannel);
-      } catch {}
+  let retryMissedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const unsubInteractions = subscribeRealtimeInteractions((row: any) => {
+    const createdMs = new Date(row.created_at || Date.now()).getTime();
+    void AsyncStorage.setItem(LAST_SEEN_INTERACTION_TS_KEY, String(createdMs));
+    void processPartnerInteractionForNotification(row, currentProfile);
+  });
+
+  const unsubMessages = subscribeRealtimeMessages((msg: any) => {
+    if (msg && msg.sender && msg.sender !== currentProfile) {
+      const senderName = getPartnerLabel(msg.sender);
+      const todayStr = toLocalDateString(new Date());
+      const isToday = toLocalDateString(msg.scheduled_date) <= todayStr;
+      void showInstantSystemNotification(
+        `💌 Nueva carta de ${senderName}`,
+        isToday
+          ? `¡${senderName} te ha dejado una carta especial para hoy!`
+          : `${senderName} te escribió una carta sorpresa para el ${toLocalDateString(msg.scheduled_date)}.`,
+        `letter_${msg.id}`,
+        { type: 'SEALED_LETTER', messageId: msg.id }
+      );
     }
+  });
 
-    activeChannel = supabase
-      .channel(`kmrg-global-partner-notifications-${currentProfile}-${Date.now()}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          if (payload?.new) {
-            const createdMs = new Date(payload.new.created_at || Date.now()).getTime();
-            void AsyncStorage.setItem(LAST_SEEN_INTERACTION_TS_KEY, String(createdMs));
-            void processPartnerInteractionForNotification(payload.new, currentProfile);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
-        (payload: any) => {
-          const msg = payload?.new;
-          if (msg && msg.sender && msg.sender !== currentProfile) {
-            const senderName = getPartnerLabel(msg.sender);
-            const todayStr = toLocalDateString(new Date());
-            const isToday = toLocalDateString(msg.scheduled_date) <= todayStr;
-            void showInstantSystemNotification(
-              `💌 Nueva carta de ${senderName}`,
-              isToday
-                ? `¡${senderName} te ha dejado una carta especial para hoy!`
-                : `${senderName} te escribió una carta sorpresa para el ${toLocalDateString(msg.scheduled_date)}.`,
-              `letter_${msg.id}`,
-              { type: 'SEALED_LETTER', messageId: msg.id }
-            );
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'milestones' },
-        (payload: any) => {
-          const ms = payload?.new;
-          if (ms && ms.id && ms.title && ms.author !== currentProfile) {
-            void showInstantSystemNotification(
-              `📸 Nuevo recuerdo en su Álbum`,
-              `Se agregó "${ms.title}" a sus recuerdos especiales.`,
-              `milestone_${ms.id}`,
-              { type: 'NEW_MILESTONE', milestoneId: ms.id }
-            );
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'shared_doodles' },
-        (payload: any) => {
-          const doodle = payload?.new;
-          if (doodle && doodle.author && doodle.author !== currentProfile) {
-            const senderName = getPartnerLabel(doodle.author);
-            const doodleTitle = doodle.title || 'Dibujito para ti';
-            void showInstantSystemNotification(
-              `🎨 ¡Notita dibujada de ${senderName}!`,
-              `Te dedicó una notita en servilleta: "${doodleTitle}"`,
-              `doodle_${doodle.id}`,
-              { type: 'SHARED_DOODLE_ADDED', doodleId: doodle.id }
-            );
-            void syncWidgetData({
-              noteText: `🎨 "${doodleTitle}"`,
-              noteSender: senderName,
-              isDoodleNote: true,
-              doodleTitle: doodleTitle,
-            });
-          }
-        }
-      )
-      .subscribe((status: string) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setTimeout(() => {
-            void checkMissedPartnerNotifications(currentProfile);
-          }, 2500);
-        }
+  const unsubMilestones = subscribeRealtimeMilestones((ms: any) => {
+    if (ms && ms.id && ms.title && ms.author !== currentProfile) {
+      void showInstantSystemNotification(
+        `📸 Nuevo recuerdo en su Álbum`,
+        `Se agregó "${ms.title}" a sus recuerdos especiales.`,
+        `milestone_${ms.id}`,
+        { type: 'NEW_MILESTONE', milestoneId: ms.id }
+      );
+    }
+  });
+
+  const unsubDoodles = subscribeRealtimeDoodles((doodle: any) => {
+    if (doodle && doodle.author && doodle.author !== currentProfile) {
+      const senderName = getPartnerLabel(doodle.author);
+      const doodleTitle = doodle.title || 'Dibujito para ti';
+      void showInstantSystemNotification(
+        `🎨 ¡Notita dibujada de ${senderName}!`,
+        `Te dedicó una notita en servilleta: "${doodleTitle}"`,
+        `doodle_${doodle.id}`,
+        { type: 'SHARED_DOODLE_ADDED', doodleId: doodle.id }
+      );
+      void syncWidgetData({
+        noteText: `🎨 "${doodleTitle}"`,
+        noteSender: senderName,
+        isDoodleNote: true,
+        doodleTitle: doodleTitle,
       });
-  };
+    }
+  });
 
-  subscribeRealtimeChannel();
+  const unsubStatus = subscribeRealtimeStatus((status: string) => {
+    if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      if (retryMissedTimer) clearTimeout(retryMissedTimer);
+      retryMissedTimer = setTimeout(() => {
+        retryMissedTimer = null;
+        void checkMissedPartnerNotifications(currentProfile);
+      }, 2500);
+    }
+  });
 
   // Respaldo periódico ligero cada 2 min solo con app activa (la consulta ahora usa cursor .gt para 0 bytes si no hay novedades)
   const interval = setInterval(() => {
@@ -1483,17 +1474,20 @@ export function startGlobalPartnerNotificationWatcher(
 
   const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
     if (nextState === 'active') {
-      subscribeRealtimeChannel();
+      ensureRealtimeHubConnected();
       void checkMissedPartnerNotifications(currentProfile);
     }
   });
 
   return () => {
     clearInterval(interval);
+    if (retryMissedTimer) clearTimeout(retryMissedTimer);
     appStateSub.remove();
     pushReceivedSub.remove();
-    if (activeChannel) {
-      void supabase.removeChannel(activeChannel);
-    }
+    unsubInteractions();
+    unsubMessages();
+    unsubMilestones();
+    unsubDoodles();
+    unsubStatus();
   };
 }

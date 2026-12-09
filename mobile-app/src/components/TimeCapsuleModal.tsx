@@ -21,6 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
 import { toLocalDateString } from '../services/StorageService';
 import { useTheme } from '../contexts/ThemeContext';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 
 interface Props {
   visible: boolean;
@@ -166,6 +167,13 @@ export const TimeCapsuleModal: React.FC<Props> = ({
       };
 
       onSaveCapsule(newCapsule);
+      const senderName = currentProfile === 'Karla' ? 'Karlita' : 'Javier';
+      void notifyPartnerPushByProfile(
+        currentProfile,
+        `⏳ Nueva cápsula del tiempo de ${senderName}`,
+        `"${newCapsule.title}" se abrirá el ${newCapsule.unlockDate}.`,
+        { type: 'TIME_CAPSULE', capsuleId: newCapsule.id }
+      );
       if (Platform.OS !== 'web') {
         Vibration.vibrate([0, 50, 100, 50]);
       }

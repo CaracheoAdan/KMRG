@@ -273,6 +273,10 @@ describe('Nuevas funcionalidades, seguridad y resiliencia offline', () => {
       optimizePosterUrl('https://m.media-amazon.com/images/M/MV5B._V1_FMjpg_UX1000_.jpg'),
       'https://m.media-amazon.com/images/M/MV5B._V1_QL75_UX180_.jpg',
     );
+    assert.equal(
+      optimizePosterUrl('https://is1-ssl.mzstatic.com/image/thumb/Video211/v4/poster/100x100bb.jpg'),
+      'https://is1-ssl.mzstatic.com/image/thumb/Video211/v4/poster/300x450bb.jpg',
+    );
     assert.equal(getDreamVisual('Viaje a Japón juntos').label, 'Viaje');
     assert.equal(getDreamVisual('Cenar sushi en la terraza').label, 'Antojo');
     assert.equal(
@@ -338,5 +342,34 @@ describe('Nuevas funcionalidades, seguridad y resiliencia offline', () => {
       ),
       false,
     );
+  });
+
+  it('Outbox concurrente: evita envíos duplicados y conserva mutaciones encoladas durante el flush', async () => {
+    await enqueueSyncMutation('sync_home_state', 'Javier', { streakCount: 1 });
+    let dispatchCount = 0;
+
+    const p1 = flushSyncOutbox(async () => {
+      dispatchCount += 1;
+      // Mientras se envía la rev 1, llega una mutación nueva (rev 2)
+      await enqueueSyncMutation('sync_home_state', 'Javier', { streakCount: 2 });
+      return true;
+    });
+    const p2 = flushSyncOutbox(async () => {
+      dispatchCount += 1;
+      return true;
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(dispatchCount, 1);
+    assert.equal(r1.flushed, 1);
+    assert.equal(r2.flushed, 1);
+
+    // La rev 2 que entró durante el flush debe seguir en la cola y no haberse perdido
+    const remaining = await getSyncOutbox();
+    assert.equal(remaining.length, 1);
+    assert.equal((remaining[0].payload as any).streakCount, 2);
+
+    // Limpiar la cola para dejar el entorno limpio
+    await removeSyncMutation('sync_home_state');
   });
 });

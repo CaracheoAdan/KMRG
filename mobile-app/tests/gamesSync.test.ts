@@ -16,11 +16,13 @@ import {
 import {
   ALL_DOMINO_TILES,
   startNewDominoGame,
+  pickInitialDominoTile,
   determineStartingPlayer,
   canPlayTile,
   placeTileOnBoard,
   calculateHandPips,
   DOMINO_TARGET_SCORE,
+  DOMINO_INITIAL_HAND_SIZE,
 } from '../src/components/games/domino/dominoLogic';
 import {
   createFullUnoDeck,
@@ -455,12 +457,40 @@ describe('Sincronización y ciclo de vida de los 8 juegos', () => {
   // =========================================================================
   // 7. DOMINÓ (Lógica + Merge + Reset de marcador al llegar a 100)
   // =========================================================================
-  it('Dominó: reparte 28 fichas únicas, aplica reglas y resetea puntos al superar la meta', () => {
+  it('Dominó: coloca 28 fichas volteadas en mesa, cada jugador recoge 7 y luego inicia por mula más alta', () => {
     assert.equal(ALL_DOMINO_TILES.length, 28);
-    const dom = startNewDominoGame();
+    let dom = startNewDominoGame();
+    assert.equal(dom.phase, 'picking');
+    assert.equal(dom.handKarla.length, 0);
+    assert.equal(dom.handJavier.length, 0);
+    assert.equal(dom.boneyard.length, 28);
+
+    // Cada jugador recoge sus 7 fichas volteadas de la mesa
+    for (let i = 0; i < DOMINO_INITIAL_HAND_SIZE; i++) {
+      const nextK = pickInitialDominoTile(dom, 'Karla', 0);
+      assert.ok(nextK);
+      if (nextK) dom = nextK;
+    }
+    assert.equal(dom.phase, 'picking');
+    assert.equal(dom.handKarla.length, 7);
+    assert.equal(dom.boneyard.length, 21);
+
+    // Karla ya no puede recoger una octava ficha
+    assert.equal(pickInitialDominoTile(dom, 'Karla', 0), null);
+
+    for (let i = 0; i < DOMINO_INITIAL_HAND_SIZE; i++) {
+      const nextJ = pickInitialDominoTile(dom, 'Javier', 0);
+      assert.ok(nextJ);
+      if (nextJ) dom = nextJ;
+    }
+    // Al completar ambos sus 7 fichas, pasa a playing con 14 en el pozo y turno según mula más alta
+    assert.equal(dom.phase, 'playing');
     assert.equal(dom.handKarla.length, 7);
     assert.equal(dom.handJavier.length, 7);
     assert.equal(dom.boneyard.length, 14);
+    const expectedStart = determineStartingPlayer(dom.handKarla, dom.handJavier);
+    assert.equal(dom.turn, expectedStart.starter);
+
     assert.equal(
       calculateHandPips([{ id: '6-6', left: 6, right: 6 }, { id: '2-3', left: 2, right: 3 }]),
       17
@@ -471,6 +501,12 @@ describe('Sincronización y ciclo de vida de los 8 juegos', () => {
       [{ id: '6-6', left: 6, right: 6 }]
     );
     assert.equal(starterInfo.starter, 'Javier');
+
+    const starterKarla = determineStartingPlayer(
+      [{ id: '6-6', left: 6, right: 6 }],
+      [{ id: '5-5', left: 5, right: 5 }]
+    );
+    assert.equal(starterKarla.starter, 'Karla');
 
     assert.equal(canPlayTile({ id: '4-6', left: 4, right: 6 }, 6, 3).canPlayLeft, true);
     const placed = placeTileOnBoard([], { id: '6-6', left: 6, right: 6 }, 'left', null, null);
@@ -495,7 +531,7 @@ describe('Sincronización y ciclo de vida de los 8 juegos', () => {
       ...cloneState(),
       domino: {
         ...startNewDominoGame(),
-        phase: 'playing',
+        phase: 'picking',
         winner: null,
         scoreKarla: 0,
         scoreJavier: 0,
@@ -505,7 +541,7 @@ describe('Sincronización y ciclo de vida de los 8 juegos', () => {
       },
     };
     const mergedDom = mergeGamesStates(domOver, domNew);
-    assert.equal(mergedDom.domino.phase, 'playing');
+    assert.equal(mergedDom.domino.phase, 'picking');
     assert.equal(mergedDom.domino.scoreKarla, 0);
     assert.equal(mergedDom.domino.scoreJavier, 0);
     assert.equal(mergedDom.domino.winsKarla, 3);
@@ -655,5 +691,161 @@ describe('Sincronización y ciclo de vida de los 8 juegos', () => {
     const fetchedFallback = await getGamesState(true);
     assert.equal(fetchedFallback.ticTacToe.scoreJavier, 88);
     resetSyncTransportState();
+  });
+
+  // =========================================================================
+  // 10. REGRESIONES DE COMUNICACIÓN EN TIEMPO REAL (Battleship, Sudoku, 3 en Raya)
+  // =========================================================================
+  it('Battleship: cuando ambos pulsan Tropas Listas concurrentemente pasa a battle sin quedarse trabado en setup', async () => {
+    resetSyncTransportState();
+    const karlaReady: GamesState = {
+      ...cloneState(),
+      battleship: {
+        ...cloneState().battleship,
+        matchId: 'bs_concurrent_1',
+        phase: 'setup',
+        lastUpdatedBy: 'Karla',
+        readyKarla: true,
+        readyJavier: false,
+        updatedAt: 10000,
+        version: 2,
+      },
+    };
+    await saveGamesState('Karla', karlaReady);
+
+    // Javier pulsa "Flota Lista" desde su dispositivo con caché local previa (sin readyKarla todavía)
+    await global.__kmrgTestEnv.getStorageMap?.().clear();
+    const javierReady: GamesState = {
+      ...cloneState(),
+      battleship: {
+        ...cloneState().battleship,
+        matchId: 'bs_concurrent_1',
+        phase: 'setup',
+        lastUpdatedBy: 'Javier',
+        readyKarla: false,
+        readyJavier: true,
+        updatedAt: 10100,
+        version: 2,
+      },
+    };
+    const savedByJavier = await saveGamesState('Javier', javierReady);
+    assert.equal(savedByJavier.battleship.readyKarla, true);
+    assert.equal(savedByJavier.battleship.readyJavier, true);
+    assert.equal(savedByJavier.battleship.phase, 'battle');
+
+    // Al recargar desde couple_states, ambos ven phase === 'battle'
+    await global.__kmrgTestEnv.getStorageMap?.().clear();
+    const reloaded = await getGamesState(true);
+    assert.equal(reloaded.battleship.readyKarla, true);
+    assert.equal(reloaded.battleship.readyJavier, true);
+    assert.equal(reloaded.battleship.phase, 'battle');
+  });
+
+  it('Battleship: si solo un jugador confirma flota (o la pareja desbloqueó su flota), NO salta a battle solo', async () => {
+    resetSyncTransportState();
+    // Karla desbloqueó su flota (readyKarla = false)
+    const karlaUnlocked: GamesState = {
+      ...cloneState(),
+      battleship: {
+        ...cloneState().battleship,
+        matchId: 'bs_unlock_1',
+        phase: 'setup',
+        lastUpdatedBy: 'Karla',
+        readyKarla: false,
+        readyJavier: false,
+        updatedAt: 12000,
+        version: 3,
+      },
+    };
+    await saveGamesState('Karla', karlaUnlocked);
+
+    // Javier confirma con caché vieja que aún tenía readyKarla = true
+    await global.__kmrgTestEnv.getStorageMap?.().clear();
+    const javierStaleConfirm: GamesState = {
+      ...cloneState(),
+      battleship: {
+        ...cloneState().battleship,
+        matchId: 'bs_unlock_1',
+        phase: 'setup',
+        lastUpdatedBy: 'Javier',
+        readyKarla: true,
+        readyJavier: true,
+        updatedAt: 12050,
+        version: 3,
+      },
+    };
+    const saved = await saveGamesState('Javier', javierStaleConfirm);
+    assert.equal(saved.battleship.readyKarla, false);
+    assert.equal(saved.battleship.readyJavier, true);
+    assert.equal(saved.battleship.phase, 'setup');
+  });
+
+  it('Sudoku: ediciones concurrentes en la misma versión conservan los números de ambos jugadores', async () => {
+    resetSyncTransportState();
+    const sessKarla = makeSudokuSession({
+      sessionId: 'sud_live_1',
+      updatedAt: 20000,
+      version: 5,
+    });
+    sessKarla.board[0][0] = sessKarla.solution[0][0];
+    sessKarla.placedBy = { '0-0': 'Karla' };
+
+    await saveGamesState('Karla', {
+      ...cloneState(),
+      sudoku: { ...cloneState().sudoku, session: sessKarla },
+    });
+
+    // Javier coloca otro número desde su dispositivo en la misma versión 5
+    await global.__kmrgTestEnv.getStorageMap?.().clear();
+    const sessJavier = makeSudokuSession({
+      sessionId: 'sud_live_1',
+      updatedAt: 20050,
+      version: 5,
+    });
+    sessJavier.board[0][1] = sessJavier.solution[0][1];
+    sessJavier.placedBy = { '0-1': 'Javier' };
+
+    const saved = await saveGamesState('Javier', {
+      ...cloneState(),
+      sudoku: { ...cloneState().sudoku, session: sessJavier },
+    });
+
+    assert.equal(saved.sudoku.session?.board[0][0], sessKarla.solution[0][0]);
+    assert.equal(saved.sudoku.session?.board[0][1], sessJavier.solution[0][1]);
+    assert.equal(saved.sudoku.session?.placedBy?.['0-0'], 'Karla');
+    assert.equal(saved.sudoku.session?.placedBy?.['0-1'], 'Javier');
+    assert.ok((saved.sudoku.session?.version || 0) >= 6);
+  });
+
+  it('3 en Raya: guardar desde otro juego o dispositivo no sobrescribe la jugada reciente de la pareja', async () => {
+    resetSyncTransportState();
+    const karlaMove: GamesState = {
+      ...cloneState(),
+      ticTacToe: {
+        ...cloneState().ticTacToe,
+        board: ['Karla', null, null, null, null, null, null, null, null],
+        turn: 'Javier',
+        round: 1,
+        version: 2,
+        updatedAt: 30000,
+      },
+    };
+    await saveGamesState('Karla', karlaMove);
+
+    // Javier guarda un cambio en otro juego con caché vieja de 3 en Raya
+    await global.__kmrgTestEnv.getStorageMap?.().clear();
+    const javierOtherGame: GamesState = {
+      ...cloneState(),
+      hangman: {
+        ...cloneState().hangman,
+        guessed: ['A'],
+        version: 2,
+        updatedAt: 30100,
+      },
+    };
+    const merged = await saveGamesState('Javier', javierOtherGame);
+    assert.equal(merged.ticTacToe.board[0], 'Karla');
+    assert.equal(merged.ticTacToe.turn, 'Javier');
+    assert.deepEqual(merged.hangman.guessed, ['A']);
   });
 });

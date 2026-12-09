@@ -16,6 +16,7 @@ import { Ionicons } from './ui/Icon';
 import { TodaySongData, UserProfile } from '../types';
 import { FONTS } from '../theme/designSystem';
 import { useTheme } from '../contexts/ThemeContext';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 import { SongLinkPreview } from './features/SongLinkPreview';
 
 interface Props {
@@ -74,6 +75,13 @@ export const TodaySongWidget: React.FC<Props> = ({
     };
 
     onSaveSong(newSong);
+    const senderName = currentProfile === 'Karla' ? 'Karlita' : 'Javier';
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `🎵 Canción del día de ${senderName}`,
+      `${newSong.title}${newSong.artist ? ` — ${newSong.artist}` : ''}`,
+      { type: 'TODAY_SONG' }
+    );
     setIsModalOpen(false);
   };
 

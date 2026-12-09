@@ -11,17 +11,37 @@ import {
 import { sendSupabaseInteraction } from '../services/SupabaseService';
 import { getCurrentProfile, toLocalDateString } from '../services/StorageService';
 import { computeTimeTogether } from './types';
+import { getFeelingLabel, PRESET_FEELINGS, resolveFeelingType } from '../components/MoodMascot';
+import type { ThemeMaterialId } from '../theme/designSystem';
 import type { UserProfile } from '../types';
 
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
   const { widgetInfo, widgetAction } = props;
-  void checkMissedPartnerNotifications();
+  // Esperar con límite de tiempo para que Android no mate la tarea headless antes de completar red
+  try {
+    await Promise.race([
+      checkMissedPartnerNotifications(),
+      new Promise((resolve) => setTimeout(resolve, 4500)),
+    ]);
+  } catch {
+    // Continuar renderizando el widget si falla la red
+  }
   const data = await getStoredWidgetData();
 
-  // Sincronizar fecha de aniversario y estado de racha del día desde el caché local de HomeState
-  // para que a medianoche el widget actualice días y racha autónomamente sin abrir la app
+  // Sincronizar tema, material, modo claro/oscuro, fecha de aniversario, racha, próxima cita y estado de pareja
   try {
-    const rawHome = await AsyncStorage.getItem('@kmrg_couple_home_state_v2');
+    const [rawHome, savedDark, savedMaterial, currentProf] = await Promise.all([
+      AsyncStorage.getItem('@kmrg_couple_home_state_v2'),
+      AsyncStorage.getItem('@kmrg_dark_mode'),
+      AsyncStorage.getItem('@kmrg_theme_material'),
+      getCurrentProfile(),
+    ]);
+    if (savedDark !== null) {
+      data.isDark = savedDark === '1';
+    }
+    if (savedMaterial) {
+      data.themeMaterial = savedMaterial as ThemeMaterialId;
+    }
     if (rawHome) {
       const parsedHome = JSON.parse(rawHome);
       if (parsedHome?.anniversaryDate) {
@@ -30,6 +50,27 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
       if (parsedHome?.lastInteractionDate) {
         const todayStr = toLocalDateString(new Date());
         data.streakActive = parsedHome.lastInteractionDate === todayStr;
+      }
+      const nextEventTitle = parsedHome?.nextEventTitle || parsedHome?.nextEvent?.title;
+      const nextEventDate = parsedHome?.nextEventDate || parsedHome?.nextEvent?.date;
+      if (nextEventTitle && nextEventDate) {
+        data.nextEventTitle = nextEventTitle;
+        data.nextEventDate = nextEventDate;
+      }
+      const petAccessory = parsedHome?.couplePet?.accessory || parsedHome?.pet?.accessory;
+      if (petAccessory) {
+        data.petAccessory = petAccessory;
+      }
+      const partnerProfile: UserProfile = currentProf === 'Karla' ? 'Javier' : 'Karla';
+      const partnerMood = parsedHome?.moods?.[partnerProfile];
+      if (partnerMood) {
+        const resolved = resolveFeelingType(partnerMood.feeling, partnerMood.emoji, partnerMood.status);
+        const preset = PRESET_FEELINGS.find((f) => f.id === resolved);
+        data.partnerName =
+          parsedHome?.partnerProfiles?.[partnerProfile]?.displayName?.trim() ||
+          (partnerProfile === 'Karla' ? 'Karlita' : 'Javier');
+        data.partnerMoodEmoji = preset?.emoji || partnerMood.emoji || '😊';
+        data.partnerMoodLabel = getFeelingLabel(resolved, partnerProfile);
       }
     }
   } catch {
@@ -70,14 +111,22 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
         try {
           const profile: UserProfile = (await getCurrentProfile()) || 'Karla';
           const partner: UserProfile = profile === 'Karla' ? 'Javier' : 'Karla';
-          const senderName = profile === 'Karla' ? 'Karlita' : 'Javier';
+          let senderName = profile === 'Karla' ? 'Karlita' : 'Javier';
+          try {
+            const rawHomeForName = await AsyncStorage.getItem('@kmrg_couple_home_state_v2');
+            if (rawHomeForName) {
+              const parsed = JSON.parse(rawHomeForName);
+              const customName = parsed?.partnerProfiles?.[profile]?.displayName?.trim();
+              if (customName) senderName = customName;
+            }
+          } catch {}
 
           await sendSupabaseInteraction(profile, 'thinking_of_you', {
             fromWidget: true,
             sentAt: new Date().toISOString(),
           });
 
-          void sendPartnerPushNotification(
+          await sendPartnerPushNotification(
             partner,
             `💓 ¡Latido de ${senderName}!`,
             `${senderName} está pensando en ti en este momento ❤️`,

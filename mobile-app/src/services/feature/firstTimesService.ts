@@ -160,22 +160,25 @@ export async function saveFirstTime(input: UpsertFirstTimeInput): Promise<FirstT
 
   const saved = await upsertRow<FirstTimeItem>(TABLE, row);
 
-  if (!input.id) {
-    try {
-      const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
-      const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
-      const token = await getPartnerPushToken(partner);
-      if (token) {
-        await sendPartnerPushNotification(
-          token,
-          `🏅 Nueva "Primera Vez" con ${senderName}`,
-          `${senderName} guardó el recuerdo: "${cleanTitle}" (${cleanDate}).`,
-          { type: 'FIRST_TIME_ADDED', id: saved.id }
-        );
-      }
-    } catch {
-      // Ignorar error de push
+  try {
+    const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
+    const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
+    const isUpdate = Boolean(input.id);
+    const token = await getPartnerPushToken(partner);
+    if (token) {
+      await sendPartnerPushNotification(
+        token,
+        isUpdate
+          ? `🏅 "Primera Vez" actualizada por ${senderName}`
+          : `🏅 Nueva "Primera Vez" con ${senderName}`,
+        isUpdate
+          ? `${senderName} editó el recuerdo: "${cleanTitle}" (${cleanDate}).`
+          : `${senderName} guardó el recuerdo: "${cleanTitle}" (${cleanDate}).`,
+        { type: isUpdate ? 'FIRST_TIME_UPDATED' : 'FIRST_TIME_ADDED', id: saved.id, sender: input.created_by }
+      );
     }
+  } catch {
+    // Ignorar error de push
   }
 
   return saved;

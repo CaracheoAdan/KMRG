@@ -53,8 +53,6 @@ export interface TodayMoodsSectionStyles {
   moodHeroInfo: StyleProp<ViewStyle>;
   feelingChip: StyleProp<ViewStyle>;
   feelingChipText: StyleProp<TextStyle>;
-  moodSongRow: StyleProp<ViewStyle>;
-  moodSongChipText: StyleProp<TextStyle>;
   thoughtQuoteBox: StyleProp<ViewStyle>;
   thoughtMessageText: StyleProp<TextStyle>;
 }
@@ -211,14 +209,6 @@ export const TodayMoodsSection: React.FC<TodayMoodsSectionProps> = React.memo(
                         {getFeelingLabel(feelingType, person)}
                       </Text>
                     </View>
-                    {m?.song ? (
-                      <View style={styles.moodSongRow}>
-                        <Ionicons name="musical-notes" size={10} color={colors.primary} />
-                        <Text style={styles.moodSongChipText} numberOfLines={1}>
-                          {m.song}
-                        </Text>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
 

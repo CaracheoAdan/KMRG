@@ -259,18 +259,19 @@ export async function saveSavingsGoal(input: UpsertSavingsGoalInput): Promise<Sa
 
   const savedGoal = await upsertRow<SavingsGoal>(GOALS_TABLE, row);
 
-  if (!input.id) {
-    try {
-      const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
-      const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
-      void sendPartnerPushNotification(
-        partner,
-        `${cleanEmoji} Nueva meta en Alcancía`,
-        `${senderName} creó la meta "${cleanTitle}" (${formatCurrencyMXN(targetAmount, row.currency)}).`,
-        { type: 'SAVINGS_GOAL_ADDED', goalId: savedGoal.id, sender: input.created_by }
-      );
-    } catch {}
-  }
+  try {
+    const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
+    const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
+    const isUpdate = Boolean(input.id);
+    void sendPartnerPushNotification(
+      partner,
+      isUpdate ? `${cleanEmoji} Meta actualizada en Alcancía` : `${cleanEmoji} Nueva meta en Alcancía`,
+      isUpdate
+        ? `${senderName} actualizó la meta "${cleanTitle}" (${formatCurrencyMXN(targetAmount, row.currency)}).`
+        : `${senderName} creó la meta "${cleanTitle}" (${formatCurrencyMXN(targetAmount, row.currency)}).`,
+      { type: isUpdate ? 'SAVINGS_GOAL_UPDATED' : 'SAVINGS_GOAL_ADDED', goalId: savedGoal.id, sender: input.created_by }
+    );
+  } catch {}
 
   return savedGoal;
 }

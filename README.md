@@ -1,15 +1,23 @@
 # KMRG
 
-Proyecto monorepo compuesto por un Backend en Node.js + Express + PostgreSQL y una Aplicación Móvil en React Native + Expo. Todo estrictamente tipado con TypeScript (`strict: true`).
+Aplicación móvil privada de pareja construida con **React Native + Expo + TypeScript (`strict: true`)** y respaldada de forma serverless por **Supabase** (PostgreSQL, Realtime, Storage, Edge Functions, `pg_cron` y `pg_net`).
 
-> **Documento de Referencia Obligatorio:** Consulta [ARCHITECTURE_AND_SECURITY.md](ARCHITECTURE_AND_SECURITY.md) para conocer las reglas de arquitectura, modelo de datos, autenticación por cookie `httpOnly` + CSRF, migraciones y directrices de seguridad.
+> **Documentos de Referencia:**
+> - [ARCHITECTURE_AND_SECURITY.md](ARCHITECTURE_AND_SECURITY.md): Arquitectura, modelo de datos, privacidad de cartas futuras y directrices de seguridad.
+> - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Guía de migraciones SQL, Edge Function `daily-push`, `pg_cron` y secretos de GitHub Actions.
 
 ---
 
 ## Estructura del Proyecto
 
-- [`/backend`](backend): API REST con Express, Prisma ORM, validación con Zod, autenticación con cookie `httpOnly` (`kmrg_session`) + protección CSRF, logger estructurado con Pino, rate limiting y suite de tests con Vitest + Supertest.
-- [`/mobile-app`](mobile-app): Aplicación móvil React Native con Expo, sincronización offline-first de mensajes e hitos, confirmación de lectura con cola de reintentos y botón de interacción "Pensando en ti".
+- [`/mobile-app`](mobile-app): Aplicación móvil React Native con Expo (5 pestañas, 16+ herramientas de pareja, 8 juegos multijugador en tiempo real, widgets de Android, sincronización offline-first y respaldos cifrados).
+- [`/supabase`](supabase):
+  - `migrations/`: Migraciones SQL versionadas (tablas V2, `pg_cron`, triggers `pg_net`, índices y endurecimiento RLS).
+  - `templates/`: Plantillas SQL opcionales de ejecución manual para activar Supabase Auth estricto y privacidad de cartas futuras a nivel servidor.
+  - `functions/daily-push/`: Edge Function en Deno para notificaciones diarias a las 7:00 AM CDMX.
+- [`/docs`](docs): Guías de despliegue y operación.
+- [`/scripts`](scripts): Scripts de soporte del monorepo (ej. parche idempotente de `expo-notifications` para Expo Go en Android).
+- [`/.github/workflows`](.github/workflows): CI (typecheck, auditoría de íconos y tests), despliegues EAS, despliegue de Edge Functions y respaldos semanales cifrados de PostgreSQL.
 
 ---
 
@@ -20,47 +28,28 @@ Proyecto monorepo compuesto por un Backend en Node.js + Express + PostgreSQL y u
 npm install
 ```
 
-### 2. Backend (Base de datos, migraciones y seed)
-```bash
-cd backend
-cp .env.example .env
-# Configura DATABASE_URL, secretos y SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD en .env
-
-# Generar cliente Prisma
-npm run prisma:generate
-
-# Aplicar migraciones en desarrollo (o `npm run prisma:deploy` en producción)
-npm run prisma:migrate
-
-# Crear el usuario administrador inicial y datos de ejemplo
-# Requiere definir SEED_ADMIN_PASSWORD (mínimo 8 caracteres) en .env o en el entorno
-npm run prisma:seed
-
-# Iniciar servidor en modo desarrollo
-npm run dev
-```
-
-### 3. Mobile App
+### 2. Configurar variables de entorno de la App Móvil
 ```bash
 cd mobile-app
 cp .env.example .env
-npm run start
+# Configura EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY y variables opcionales
+```
+
+### 3. Iniciar la App en Desarrollo
+```bash
+npm run dev:mobile
 ```
 
 ---
 
-## Verificación de Tipos y Tests
+## Verificación de Tipos, Íconos y Tests
 
-Desde la raíz del monorepo puedes ejecutar la verificación estática de TypeScript y las suites de pruebas automatizadas:
+Desde la raíz del monorepo:
 
 ```bash
-# Typecheck de los paquetes
-npx tsc --noEmit -p backend
-cd mobile-app && npx tsc --noEmit
+# Verificación de tipos TypeScript
+npm run typecheck
 
-# Ejecutar tests de seguridad y contrato de la API en el backend (Vitest + Supertest)
-npm --workspace=backend test
-
-# Ejecutar checks y tests de la app móvil
-npm --workspace=mobile-app test
+# Suite completa (tsc app + tsc tests + auditoría de íconos + 45+ tests automatizados)
+npm test
 ```

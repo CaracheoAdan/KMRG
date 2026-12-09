@@ -336,7 +336,7 @@ export interface DominoPlacedTile {
 }
 
 export interface DominoState {
-  phase: 'idle' | 'playing' | 'round_over';
+  phase: 'idle' | 'picking' | 'playing' | 'round_over';
   board: DominoPlacedTile[];
   openLeft: number | null;
   openRight: number | null;

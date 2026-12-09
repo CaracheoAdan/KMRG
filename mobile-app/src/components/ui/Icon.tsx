@@ -16,7 +16,7 @@ import {
   LogOut, User,
   // Iconos adicionales completados pre-APK
   Activity, AlertCircle, Archive, Bookmark, CloudOff, CornerDownLeft, Flower2, Folder, FolderOpen,
-  KeyRound, Layers, LifeBuoy, MessageCircle, Move, PaintBucket, Scale,
+  KeyRound, Layers, LifeBuoy, MessageCircle, Move, PaintBucket, Scale, Volume2, VolumeX,
 } from 'lucide-react-native';
 
 type LucideComp = React.ComponentType<{
@@ -63,6 +63,10 @@ const ICON_MAP: Record<string, LucideComp> = {
   'download-outline': Download,
   'eye-outline': Eye,
   'archive': BookOpen,
+  'volume-high': Volume2,
+  'volume-high-outline': Volume2,
+  'volume-mute': VolumeX,
+  'volume-mute-outline': VolumeX,
   'alert-circle-outline': Info,
   'chevron-down': ChevronDown,
   'paper-plane': Send,
@@ -243,6 +247,13 @@ const ICON_MAP: Record<string, LucideComp> = {
   'chatbubbles-outline': MessageCircle,
   'flower-outline': Flower2,
   'help-buoy-outline': LifeBuoy,
+  'layers-outline': Layers,
+  'ellipse-outline': Circle,
+  'square-outline': Square,
+  'diamond-outline': Award,
+  'flash-outline': Flame,
+  'partly-sunny': Sun,
+  'partly-sunny-outline': Sun,
 };
 
 // Íconos que se muestran "rellenos" cuando representan un estado activo/lleno

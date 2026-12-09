@@ -1,3 +1,5 @@
+import type { ThemeMaterialId } from '../theme/designSystem';
+
 export interface KmrgWidgetData {
   daysTogether: number;
   anniversaryDate?: string;
@@ -9,11 +11,16 @@ export interface KmrgWidgetData {
   nextEventTitle?: string;
   nextEventDate?: string;
   accentColor?: string;
+  themeMaterial?: ThemeMaterialId;
+  isDark?: boolean;
   streakActive?: boolean;
   isDoodleNote?: boolean;
   doodleTitle?: string;
   petAccessory?: string;
   petName?: string;
+  partnerName?: string;
+  partnerMoodEmoji?: string;
+  partnerMoodLabel?: string;
 }
 
 export const DEFAULT_WIDGET_DATA: KmrgWidgetData = {
@@ -26,12 +33,17 @@ export const DEFAULT_WIDGET_DATA: KmrgWidgetData = {
   heartTimestamp: 0,
   nextEventTitle: '',
   nextEventDate: '',
-  accentColor: '#9333ea', // Morado Karlita por defecto
+  accentColor: '#f43f5e',
+  themeMaterial: 'clasico',
+  isDark: false,
   streakActive: false,
   isDoodleNote: false,
   doodleTitle: '',
   petAccessory: 'none',
   petName: 'Pochito',
+  partnerName: '',
+  partnerMoodEmoji: '',
+  partnerMoodLabel: '',
 };
 
 export function computeTimeTogether(anniversaryDate?: string, fallbackDays = 0) {
@@ -136,19 +148,21 @@ export interface WidgetPalette {
   beamFrom: `#${string}`;
   beamTo: `#${string}`;
   accentLight: `#${string}`;
-  cardBg: `rgba(${number}, ${number}, ${number}, ${number})`;
-  cardBorder: `rgba(${number}, ${number}, ${number}, ${number})`;
-  chipBg: `rgba(${number}, ${number}, ${number}, ${number})`;
-  chipBorder: `rgba(${number}, ${number}, ${number}, ${number})`;
-  textPrimary: '#ffffff';
-  textSecondary: `rgba(${number}, ${number}, ${number}, ${number})`;
-  flameActive: '#f59e0b';
-  flameInactive: '#6b5b7b';
+  outerBorder: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  outerBorderWidth: number;
+  cardBg: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  cardBorder: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  chipBg: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  chipBorder: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  textPrimary: `#${string}`;
+  textSecondary: `#${string}` | `rgba(${number}, ${number}, ${number}, ${number})`;
+  flameActive: `#${string}`;
+  flameInactive: `#${string}`;
+  isLightSurface: boolean;
 }
 
 function parseHex(raw?: string): { r: number; g: number; b: number; hex: `#${string}` } {
-  // Morado Karlita oficial por defecto (#9333ea)
-  const fallback = { r: 147, g: 51, b: 234, hex: '#9333ea' as `#${string}` };
+  const fallback = { r: 244, g: 63, b: 94, hex: '#f43f5e' as `#${string}` };
   if (!raw || typeof raw !== 'string') return fallback;
   const clean = raw.replace('#', '').trim();
   if (clean.length !== 3 && clean.length !== 6) return fallback;
@@ -169,36 +183,167 @@ function toHex(r: number, g: number, b: number): `#${string}` {
   return `#${h(r)}${h(g)}${h(b)}`;
 }
 
+function mixRgb(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number, t: number): `#${string}` {
+  return toHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
+}
+
 /**
- * Deriva la paleta para widgets estilo racha Duolingo partiendo del color de acento activo.
+ * Deriva la paleta de widgets respetando color de acento, material elegido y modo claro/oscuro.
  */
-export function getWidgetPalette(accentColor?: string): WidgetPalette {
+export function getWidgetPalette(
+  accentColor?: string,
+  material: ThemeMaterialId = 'clasico',
+  isDark = true
+): WidgetPalette {
   const { r, g, b, hex } = parseHex(accentColor);
 
-  // Fondo base muy oscuro (estilo noche Duolingo enriquecido con el matiz del acento)
-  const bgDark = toHex(r * 0.16 + 8, g * 0.16 + 8, b * 0.16 + 8);
+  // Modo oscuro (o materiales oscuros): fondo rico con haz de luz superior
+  if (isDark) {
+    let beamFrom = toHex(r * 0.48 + 30, g * 0.48 + 30, b * 0.48 + 30);
+    let beamTo = toHex(r * 0.14 + 8, g * 0.14 + 8, b * 0.14 + 10);
+    let cardBg: WidgetPalette['cardBg'] = 'rgba(255, 255, 255, 0.11)';
+    let cardBorder: WidgetPalette['cardBorder'] = 'rgba(255, 255, 255, 0.18)';
+    let outerBorder: WidgetPalette['outerBorder'] = 'rgba(255, 255, 255, 0.14)';
+    let outerBorderWidth = 1;
 
-  // Haz de luz cónico desde arriba (versión luminosa del acento)
-  const beamFrom = toHex(r * 0.48 + 36, g * 0.48 + 36, b * 0.48 + 36);
-  const beamTo = bgDark;
+    if (material === 'neon') {
+      beamFrom = toHex(r * 0.35 + 14, g * 0.35 + 14, b * 0.35 + 22);
+      beamTo = '#05040b';
+      cardBg = 'rgba(18, 14, 34, 0.72)';
+      cardBorder = hex;
+      outerBorder = hex;
+      outerBorderWidth = 1.6;
+    } else if (material === 'cristal') {
+      cardBg = 'rgba(255, 255, 255, 0.16)';
+      cardBorder = 'rgba(255, 255, 255, 0.34)';
+      outerBorder = 'rgba(255, 255, 255, 0.32)';
+      outerBorderWidth = 1.4;
+    } else if (material === 'pergamino') {
+      beamFrom = '#382a18';
+      beamTo = '#1a130a';
+      cardBg = 'rgba(246, 231, 198, 0.12)';
+      cardBorder = 'rgba(212, 179, 122, 0.32)';
+      outerBorder = '#8c6d42';
+    } else if (material === 'madera') {
+      beamFrom = '#3b281a';
+      beamTo = '#18100a';
+      cardBg = 'rgba(244, 230, 212, 0.11)';
+      cardBorder = 'rgba(179, 139, 103, 0.35)';
+      outerBorder = '#7c593c';
+    } else if (material === 'marmol' || material === 'ceramica') {
+      beamFrom = '#20242e';
+      beamTo = '#0d0f14';
+      cardBg = 'rgba(255, 255, 255, 0.09)';
+      cardBorder = 'rgba(203, 213, 225, 0.24)';
+      outerBorder = 'rgba(203, 213, 225, 0.25)';
+    } else if (material === 'terciopelo') {
+      beamFrom = toHex(r * 0.62 + 18, g * 0.62 + 18, b * 0.62 + 18);
+      beamTo = toHex(r * 0.24 + 6, g * 0.24 + 6, b * 0.24 + 6);
+      cardBg = 'rgba(255, 255, 255, 0.14)';
+    }
 
-  // Versión muy clara para chips y textos secundarios
-  const accentLight = toHex(r + (255 - r) * 0.7, g + (255 - g) * 0.7, b + (255 - b) * 0.7);
+    const accentLight = toHex(r + (255 - r) * 0.72, g + (255 - g) * 0.72, b + (255 - b) * 0.72);
+    return {
+      accentHex: hex,
+      bgDark: beamTo,
+      beamFrom,
+      beamTo,
+      accentLight,
+      outerBorder,
+      outerBorderWidth,
+      cardBg,
+      cardBorder,
+      chipBg: 'rgba(255, 255, 255, 0.15)',
+      chipBorder: 'rgba(255, 255, 255, 0.28)',
+      textPrimary: '#ffffff',
+      textSecondary: 'rgba(255, 255, 255, 0.76)',
+      flameActive: '#f59e0b',
+      flameInactive: '#94a3b8',
+      isLightSurface: false,
+    };
+  }
+
+  // Modo claro: luminoso, cálido y fiel al material elegido
+  let beamFrom = mixRgb(255, 255, 255, r, g, b, 0.18);
+  let beamTo = mixRgb(255, 255, 255, r, g, b, 0.06);
+  let cardBg: WidgetPalette['cardBg'] = 'rgba(255, 255, 255, 0.88)';
+  let cardBorder: WidgetPalette['cardBorder'] = mixRgb(255, 255, 255, r, g, b, 0.28);
+  let outerBorder: WidgetPalette['outerBorder'] = mixRgb(255, 255, 255, r, g, b, 0.35);
+  let outerBorderWidth = 1.2;
+  let textPrimary: `#${string}` = '#1e1b24';
+  let textSecondary: WidgetPalette['textSecondary'] = '#575361';
+
+  if (material === 'pergamino') {
+    beamFrom = '#ead7b2';
+    beamTo = '#f6e8cb';
+    cardBg = '#fbf2de';
+    cardBorder = '#c4a472';
+    outerBorder = '#b8945e';
+    textPrimary = '#2b1d0d';
+    textSecondary = '#6b4f2e';
+  } else if (material === 'madera') {
+    beamFrom = '#dfc7ab';
+    beamTo = '#efe0cd';
+    cardBg = '#f8eee1';
+    cardBorder = '#b8926f';
+    outerBorder = '#a87f5a';
+    textPrimary = '#2c1c10';
+    textSecondary = '#684a35';
+  } else if (material === 'papel') {
+    beamFrom = '#f2e8d6';
+    beamTo = '#faf4e8';
+    cardBg = '#fffdf8';
+    cardBorder = '#d6c6ac';
+    outerBorder = '#cbb89a';
+    textPrimary = '#2d2318';
+    textSecondary = '#685846';
+  } else if (material === 'marmol' || material === 'ceramica') {
+    beamFrom = '#e4e8ee';
+    beamTo = '#f5f7fa';
+    cardBg = '#ffffff';
+    cardBorder = '#cbd2dc';
+    outerBorder = '#b8c2cf';
+    textPrimary = '#111827';
+    textSecondary = '#4b5563';
+  } else if (material === 'cristal') {
+    beamFrom = mixRgb(238, 244, 255, r, g, b, 0.28);
+    beamTo = mixRgb(255, 255, 255, r, g, b, 0.14);
+    cardBg = 'rgba(255, 255, 255, 0.62)';
+    cardBorder = 'rgba(255, 255, 255, 0.90)';
+    outerBorder = 'rgba(255, 255, 255, 0.88)';
+    outerBorderWidth = 1.5;
+  } else if (material === 'neon') {
+    beamFrom = mixRgb(236, 240, 255, r, g, b, 0.2);
+    beamTo = '#ffffff';
+    cardBg = '#ffffff';
+    cardBorder = hex;
+    outerBorder = hex;
+    outerBorderWidth = 1.6;
+  } else if (material === 'terciopelo' || material === 'acrilico') {
+    beamFrom = mixRgb(255, 255, 255, r, g, b, 0.34);
+    beamTo = mixRgb(255, 255, 255, r, g, b, 0.18);
+    cardBg = 'rgba(255, 255, 255, 0.82)';
+    cardBorder = mixRgb(255, 255, 255, r, g, b, 0.45);
+    outerBorder = mixRgb(255, 255, 255, r, g, b, 0.55);
+  }
 
   return {
     accentHex: hex,
-    bgDark,
+    bgDark: beamTo,
     beamFrom,
     beamTo,
-    accentLight,
-    cardBg: 'rgba(255, 255, 255, 0.12)',
-    cardBorder: 'rgba(255, 255, 255, 0.18)',
-    chipBg: 'rgba(255, 255, 255, 0.16)',
-    chipBorder: 'rgba(255, 255, 255, 0.28)',
-    textPrimary: '#ffffff',
-    textSecondary: 'rgba(255, 255, 255, 0.70)',
-    flameActive: '#f59e0b',
-    flameInactive: '#6b5b7b',
+    accentLight: hex,
+    outerBorder,
+    outerBorderWidth,
+    cardBg,
+    cardBorder,
+    chipBg: `rgba(${r}, ${g}, ${b}, 0.14)`,
+    chipBorder: `rgba(${r}, ${g}, ${b}, 0.30)`,
+    textPrimary,
+    textSecondary,
+    flameActive: '#ea580c',
+    flameInactive: '#94a3b8',
+    isLightSurface: true,
   };
 }
 

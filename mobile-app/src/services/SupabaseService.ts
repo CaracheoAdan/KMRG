@@ -150,7 +150,12 @@ export const syncSupabaseMessages = async (
       lastMessagesSyncMs = Date.now();
       const local = await getCachedMessages();
       const map = new Map<string, Message>();
-      local.forEach((m) => map.set(m.id, m));
+      // Conservar solo borradores puramente locales; los remotos borrados ya no reaparecen
+      local.forEach((m) => {
+        if (m.id.startsWith('local-')) {
+          map.set(m.id, m);
+        }
+      });
       (data as Message[]).forEach((m) => map.set(m.id, m));
       const merged = Array.from(map.values());
       await saveCachedMessages(merged);
@@ -247,7 +252,11 @@ export const updateSupabaseMessage = async (
       );
       await saveCachedMessages(updated);
       const found = updated.find((m) => m.id === id);
-      return { success: true, data: found };
+      return {
+        success: false,
+        data: found,
+        error: error?.message || 'No se pudo sincronizar el cambio con Supabase.',
+      };
     } catch {
       return { success: false, error: error.message };
     }
@@ -259,7 +268,10 @@ export const updateSupabaseMessage = async (
  */
 export const markSupabaseMessageRead = async (id: string): Promise<void> => {
   try {
-    await supabase.from('messages').update({ is_read: true }).eq('id', id);
+    const { error } = await supabase.from('messages').update({ is_read: true }).eq('id', id);
+    if (error) {
+      console.warn('[SupabaseSync] Error marcando lectura en Supabase:', error.message);
+    }
   } catch (error) {
     console.log('[SupabaseSync] Lectura guardada solo localmente.');
   }
@@ -271,7 +283,8 @@ export const markSupabaseMessageRead = async (id: string): Promise<void> => {
 export const deleteSupabaseMessage = async (id: string): Promise<boolean> => {
   try {
     if (!id.startsWith('local-')) {
-      await supabase.from('messages').delete().eq('id', id);
+      const { error } = await supabase.from('messages').delete().eq('id', id);
+      if (error) throw error;
     }
     const current = await getCachedMessages();
     const updated = current.filter((m) => m.id !== id);
@@ -279,14 +292,7 @@ export const deleteSupabaseMessage = async (id: string): Promise<boolean> => {
     return true;
   } catch (error) {
     console.warn('Error eliminando mensaje:', error);
-    try {
-      const current = await getCachedMessages();
-      const updated = current.filter((m) => m.id !== id);
-      await saveCachedMessages(updated);
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 };
 
@@ -472,7 +478,11 @@ export const updateSupabaseMilestone = async (
         return m;
       });
       await saveCachedMilestones(deduplicateMilestones(updatedList));
-      return { success: true, data: found };
+      return {
+        success: false,
+        data: found,
+        error: error?.message || 'No se pudo sincronizar el recuerdo con Supabase.',
+      };
     } catch {
       return { success: false, error: error.message };
     }
@@ -485,7 +495,8 @@ export const updateSupabaseMilestone = async (
 export const deleteSupabaseMilestone = async (id: string): Promise<boolean> => {
   try {
     if (!id.startsWith('local-')) {
-      await supabase.from('milestones').delete().eq('id', id);
+      const { error } = await supabase.from('milestones').delete().eq('id', id);
+      if (error) throw error;
     }
     const current = await getCachedMilestones();
     const updated = current.filter((m) => m.id !== id);

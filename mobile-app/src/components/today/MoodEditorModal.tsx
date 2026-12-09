@@ -32,8 +32,6 @@ export interface MoodEditorModalProps {
   setTempFeeling: (feeling: MoodFeelingType) => void;
   tempStatus: string;
   setTempStatus: (status: string) => void;
-  tempSong: string;
-  setTempSong: (song: string) => void;
   onSaveMood: () => Promise<void>;
 }
 
@@ -49,8 +47,6 @@ export const MoodEditorModal: React.FC<MoodEditorModalProps> = React.memo(
     setTempFeeling,
     tempStatus,
     setTempStatus,
-    tempSong,
-    setTempSong,
     onSaveMood,
   }) => {
     const moodScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -176,19 +172,6 @@ export const MoodEditorModal: React.FC<MoodEditorModalProps> = React.memo(
                 placeholderTextColor="#94a3b8"
                 style={styles.textInput}
                 maxLength={90}
-              />
-
-              <Text style={styles.inputLabel}>Canción de hoy (opcional)</Text>
-              <TextInput
-                value={tempSong}
-                onChangeText={setTempSong}
-                onFocus={() =>
-                  setTimeout(() => moodScrollRef.current?.scrollToEnd({ animated: true }), 180)
-                }
-                placeholder="Ej. Die With A Smile - Bruno Mars"
-                placeholderTextColor="#94a3b8"
-                style={styles.textInput}
-                maxLength={45}
               />
 
               <TouchableOpacity

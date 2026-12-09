@@ -16,6 +16,7 @@ import {
   ScrollView,
 } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { UserProfile, DrawGuessState, DrawGuessStroke, DrawGuessRoundRecord } from '../../types';
@@ -42,6 +43,7 @@ import {
 } from './drawGuessWords';
 import { GameButton } from './common/GameButton';
 import { GAMES_THEME, triggerGameHaptic } from '../../theme/gamesTheme';
+import { playGameSound } from '../../services/gameSoundService';
 import { supabase } from '../../config/supabase';
 import { addLocalMilestone, toLocalDateString } from '../../services/StorageService';
 import { createSupabaseMilestone } from '../../services/SupabaseService';
@@ -148,6 +150,8 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
   // Estado del adivinador
   const [guessInput, setGuessInput] = useState<string>('');
   const [isKeyboardVisible, setIsKeyboardVisible] = useState<boolean>(false);
+  const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
+  const insets = useSafeAreaInsets();
   const inputRef = useRef<any>(null);
 
   // Splash inicial sincronizado de 1.5s
@@ -266,10 +270,18 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
     }
   }, [gameState.strokes, gameState.currentRound, gameState.phase, isMeDrawer]);
 
-  // Manejador del teclado
+  // Manejador del teclado (mide altura real en iOS y Android para nunca tapar el input)
   useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => setIsKeyboardVisible(true));
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => setIsKeyboardVisible(false));
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setIsKeyboardVisible(true);
+      setKeyboardHeight(e.endCoordinates?.height || 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setIsKeyboardVisible(false);
+      setKeyboardHeight(0);
+    });
     return () => {
       showSub.remove();
       hideSub.remove();
@@ -613,6 +625,7 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
 
     if (isCorrect) {
       void triggerGameHaptic('success');
+      void playGameSound('success');
       const timeBonus = Math.floor((Math.max(0, secondsLeft) / 75) * 50);
       const totalEarned = (gameState.roundPoints || 50) + timeBonus;
       setLastEarnedPoints(totalEarned);
@@ -938,8 +951,15 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
     }, 220);
   };
 
-  // Tamaño dinámico del lienzo cuando el teclado está abierto
-  const canvasSize = isKeyboardVisible
+  // Tamaño dinámico del lienzo cuando el teclado está abierto para que el recuadro de escribir nunca quede tapado
+  const isGuesserTyping = isKeyboardVisible && !isMeDrawer;
+  const availableCanvasHeight = Math.max(
+    120,
+    SCREEN_H - keyboardHeight - insets.top - 250,
+  );
+  const canvasSize = isGuesserTyping
+    ? Math.min(CANVAS_BASE_SIZE * 0.58, availableCanvasHeight, 200)
+    : isKeyboardVisible
     ? Math.min(CANVAS_BASE_SIZE * 0.62, 220)
     : CANVAS_BASE_SIZE;
 
@@ -948,11 +968,18 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
 
   return (
     <KeyboardAvoidingView
-      style={[styles.mainContainer, { backgroundColor: colors.background }]}
+      style={[
+        styles.mainContainer,
+        {
+          backgroundColor: colors.background,
+          paddingBottom: Platform.OS === 'android' && isGuesserTyping ? 10 : 0,
+        },
+      ]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 20}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + 64 : insets.top + 56}
     >
-      {/* ================= 1. MARCADOR COMPACTO UNIFICADO (K vs J + RONDA) ================= */}
+      {/* ================= 1. MARCADOR COMPACTO UNIFICADO (se oculta al escribir para dar espacio al teclado) ================= */}
+      {!isGuesserTyping && (
       <View
         style={[
           styles.compactScoreCard,
@@ -996,6 +1023,7 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
           </View>
         </View>
       </View>
+      )}
 
       {/* ================= 2. FILA DE PALABRA / GUIONES + TEMPORIZADOR INTEGRADO ================= */}
       <View style={styles.wordTimerRow}>
@@ -1393,7 +1421,8 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
               ))}
             </View>
 
-            {/* Indicador + barra de reacciones rápidas en vivo */}
+            {/* Indicador + barra de reacciones rápidas en vivo (se oculta al escribir para priorizar el recuadro) */}
+            {!isGuesserTyping && (
             <View style={styles.drawingLiveIndicatorRow}>
               <View style={styles.drawingLiveLeft}>
                 <Ionicons name="pencil" size={13} color={primaryColor} />
@@ -1414,6 +1443,7 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
                 ))}
               </View>
             </View>
+            )}
 
             {/* Input limpio de adivinanza (sin pistas ni spoilers) */}
             <Animated.View style={[styles.inputRowContainer, { transform: [{ translateX: shakeAnim }] }]}>
@@ -1422,6 +1452,7 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
                 value={guessInput}
                 onChangeText={setGuessInput}
                 onSubmitEditing={handleSubmitGuess}
+                blurOnSubmit={false}
                 placeholder="Escribe lo que está dibujando…"
                 placeholderTextColor={colors.textMuted}
                 style={[

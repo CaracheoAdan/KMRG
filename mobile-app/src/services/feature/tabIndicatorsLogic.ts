@@ -40,8 +40,12 @@ export function computeHasMyTurnInGames(
 
   // 4. Dominó
   const dom = gamesState.domino;
-  if (dom && dom.phase === 'playing' && !dom.winner && dom.turn === profile) {
-    return true;
+  if (dom && !dom.winner) {
+    if (dom.phase === 'playing' && dom.turn === profile) return true;
+    if (dom.phase === 'picking') {
+      const myCount = profile === 'Karla' ? dom.handKarla.length : dom.handJavier.length;
+      if (myCount < 7) return true;
+    }
   }
 
   // 5. UNO

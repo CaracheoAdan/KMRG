@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { AvatarCircle } from '../ui/Kit';
 import { useTheme } from '../../contexts/ThemeContext';
+import { ThemeBackdrop } from '../ThemeBackdrop';
 import { useProfile } from '../../contexts/ProfileContext';
 import { useCoupleFeatures, CoupleFeatureKey } from '../../contexts/CoupleFeaturesContext';
 import { calculateTimeTogether, toLocalDateString } from '../../services/StorageService';
@@ -328,9 +329,11 @@ export const CoupleSidebarDrawer: React.FC = () => {
               backgroundColor: colors.background,
               transform: [{ translateX }],
               paddingBottom: insets.bottom,
+              overflow: 'hidden',
             },
           ]}
         >
+          <ThemeBackdrop />
           {/* Encabezado Hero con Gradiente Editorial y Fotos Reales de Pareja */}
           <LinearGradient
             colors={[primaryColor, colors.primaryDark]}

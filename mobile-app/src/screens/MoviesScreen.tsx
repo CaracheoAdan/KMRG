@@ -48,7 +48,12 @@ import {
   optimizePosterUrl,
   searchMovieCatalog,
 } from '../services/movieCatalogService';
-import { supabase } from '../config/supabase';
+import {
+  subscribeRealtimeCoupleStates,
+  subscribeRealtimeInteractions,
+} from '../services/RealtimeHub';
+import { playGameSound } from '../services/gameSoundService';
+import { notifyPartnerPushByProfile } from '../services/NotificationService';
 
 const SERIF_FONT = Platform.select({
   ios: 'Georgia',
@@ -429,31 +434,21 @@ export const MoviesScreen: React.FC = () => {
       }
     };
 
-    const channel = supabase
-      .channel('kmrg-movies-sync')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          if (payload.new?.type === 'sync_movies_state') {
-            handleIncomingMovies(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'couple_states' },
-        (payload: any) => {
-          if (payload.new?.state_key === 'sync_movies_state') {
-            handleIncomingMovies(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .subscribe();
+    const unsubInteractions = subscribeRealtimeInteractions((row) => {
+      if (row.type === 'sync_movies_state') {
+        handleIncomingMovies(row.payload, row.sender);
+      }
+    });
+    const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
+      if (row.state_key === 'sync_movies_state') {
+        handleIncomingMovies(row.payload, row.sender);
+      }
+    });
 
     return () => {
       unsubHome();
-      void supabase.removeChannel(channel);
+      unsubInteractions();
+      unsubCoupleStates();
     };
   }, [loadData, currentProfile]);
 
@@ -519,6 +514,12 @@ export const MoviesScreen: React.FC = () => {
     };
 
     await updateAndSync(nextState);
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `🎬 Nueva película de ${getDisplayName(currentProfile)}`,
+      `Agregó "${item.title}" a su cartelera Por Ver.`,
+      { type: 'MOVIE_UPDATE', movieId: item.id }
+    );
     setQuickTitle('');
     setCatalogResults([]);
     setMoviePage(0);
@@ -576,6 +577,12 @@ export const MoviesScreen: React.FC = () => {
     };
 
     await updateAndSync(nextState);
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `🎬 Nueva película de ${getDisplayName(currentProfile)}`,
+      `Agregó "${item.title}" a su cartelera Por Ver.`,
+      { type: 'MOVIE_UPDATE', movieId: item.id }
+    );
     setQuickTitle('');
     setCatalogResults([]);
     setMoviePage(0);
@@ -643,6 +650,12 @@ export const MoviesScreen: React.FC = () => {
     );
 
     await updateAndSync({ ...state, movies: updatedMovies });
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `⭐ ${getDisplayName(currentProfile)} calificó "${selectedMovie.title}"`,
+      tempNotes.trim() ? `“${tempNotes.trim()}”` : 'Actualizó calificación en Vistas.',
+      { type: 'MOVIE_UPDATE', movieId: selectedMovie.id }
+    );
     setSelectedMovie(null);
     setMoviePage(0);
     setSubTab('watched');
@@ -713,6 +726,9 @@ export const MoviesScreen: React.FC = () => {
         ? pending.filter((m) => m.id !== rouletteMovie.id)
         : pending;
     const picked = pool[Math.floor(Math.random() * pool.length)];
+    playGameSound('tick');
+    setTimeout(() => playGameSound('tick'), 90);
+    setTimeout(() => playGameSound('success'), 180);
     setRouletteMovie(picked);
   };
 
@@ -734,11 +750,22 @@ export const MoviesScreen: React.FC = () => {
       ...state,
       bucketList: [item, ...state.bucketList],
     });
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `✨ Nuevo sueño de ${getDisplayName(currentProfile)}`,
+      `Agregó "${candidate}" a su lista de sueños.`,
+      { type: 'MOVIE_UPDATE' }
+    );
     if (typeof presetTitle !== 'string') setNewBucketTitle('');
     setBucketPage(0);
   };
 
   const handleToggleBucketItem = async (id: string) => {
+    const target = state.bucketList.find((b) => b.id === id);
+    const willComplete = Boolean(target && !target.completed);
+    if (willComplete) {
+      playGameSound('success');
+    }
     const updated = state.bucketList.map((b) =>
       b.id === id
         ? {
@@ -749,6 +776,14 @@ export const MoviesScreen: React.FC = () => {
         : b
     );
     await updateAndSync({ ...state, bucketList: updated });
+    if (willComplete && target) {
+      void notifyPartnerPushByProfile(
+        currentProfile,
+        '🎉 ¡Sueño cumplido juntos!',
+        `${getDisplayName(currentProfile)} marcó "${target.title}" como cumplido.`,
+        { type: 'MOVIE_UPDATE' }
+      );
+    }
   };
 
   const handleDeleteBucketItem = async (id: string) => {
@@ -770,6 +805,9 @@ export const MoviesScreen: React.FC = () => {
       if (count >= 12) {
         clearInterval(interval);
         setIsSpinning(false);
+        playGameSound('success');
+      } else {
+        playGameSound('tick');
       }
     }, 90);
   };
@@ -788,6 +826,12 @@ export const MoviesScreen: React.FC = () => {
       ...state,
       foodOptions: [...state.foodOptions, candidate],
     });
+    void notifyPartnerPushByProfile(
+      currentProfile,
+      `🍽️ Nuevo antojo en la ruleta`,
+      `${getDisplayName(currentProfile)} agregó "${candidate}" a la ruleta de comida.`,
+      { type: 'MOVIE_UPDATE' }
+    );
     if (typeof preset !== 'string') setNewFoodOption('');
   };
 
@@ -907,7 +951,7 @@ export const MoviesScreen: React.FC = () => {
   );
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: 'transparent' }]}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <AppHeader />
 
@@ -1214,6 +1258,20 @@ export const MoviesScreen: React.FC = () => {
                   </View>
                 );
               })()}
+
+              {/* Aviso breve si no hubo sugerencias del catálogo */}
+              {quickTitle.trim().length >= 2 && !isSearchingCatalog && catalogResults.length === 0 && (
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: colors.textMuted,
+                    marginTop: 6,
+                    marginHorizontal: 4,
+                  }}
+                >
+                  Sin sugerencias del catálogo — toca + para agregar “{quickTitle.trim()}” manualmente.
+                </Text>
+              )}
 
               {/* Tira Flotante de Resultados en Vivo Mientras Escribes */}
               {catalogResults.length > 0 && (
@@ -2023,7 +2081,7 @@ export const MoviesScreen: React.FC = () => {
 const makeStyles = (c: ThemePalette) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: c.background,
+    backgroundColor: 'transparent',
   },
   fixedViewport: {
     flex: 1,

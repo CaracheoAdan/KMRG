@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PartnerProfileInfo, UserProfile } from '../types';
 import {
@@ -8,7 +8,14 @@ import {
 } from '../services/StorageService';
 import { getHomeState, saveHomeState } from '../services/CoupleSyncService';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
-import { supabase } from '../config/supabase';
+import {
+  subscribeRealtimeCoupleStates,
+  subscribeRealtimeInteractions,
+} from '../services/RealtimeHub';
+import {
+  isSupabaseAuthEnabled,
+  signOutCoupleSupabaseAuth,
+} from '../services/SupabaseAuthService';
 
 const PARTNER_PROFILES_STORAGE_KEY = '@kmrg_partner_profiles_v1';
 
@@ -127,42 +134,35 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .finally(() => setIsLoading(false));
 
-    const channel = supabase
-      .channel('kmrg-profile-sync')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          if (payload.new?.type === 'sync_home_state') {
-            void loadPartnerProfiles();
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'couple_states' },
-        (payload: any) => {
-          if (payload.new?.state_key === 'sync_home_state') {
-            void loadPartnerProfiles();
-          }
-        }
-      )
-      .subscribe();
+    const unsubInteractions = subscribeRealtimeInteractions((row) => {
+      if (row.type === 'sync_home_state') {
+        void loadPartnerProfiles();
+      }
+    });
+    const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
+      if (row.state_key === 'sync_home_state') {
+        void loadPartnerProfiles();
+      }
+    });
 
     return () => {
-      void supabase.removeChannel(channel);
+      unsubInteractions();
+      unsubCoupleStates();
     };
   }, [loadPartnerProfiles]);
 
-  const setProfile = async (p: UserProfile) => {
+  const setProfile = useCallback(async (p: UserProfile) => {
     await persistProfile(p);
     setProfileState(p);
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
+    if (isSupabaseAuthEnabled()) {
+      await signOutCoupleSupabaseAuth();
+    }
     await clearProfile();
     setProfileState(null);
-  };
+  }, []);
 
   const getDisplayName = useCallback(
     (role?: UserProfile | null): string => {
@@ -299,20 +299,33 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [partnerProfiles, saveProfileSettings]
   );
 
+  const contextValue = useMemo<ProfileContextType>(
+    () => ({
+      profile,
+      isLoading,
+      partnerProfiles,
+      setProfile,
+      logout,
+      getDisplayName,
+      getAvatarUri,
+      updatePartnerProfile,
+      saveProfileSettings,
+    }),
+    [
+      profile,
+      isLoading,
+      partnerProfiles,
+      setProfile,
+      logout,
+      getDisplayName,
+      getAvatarUri,
+      updatePartnerProfile,
+      saveProfileSettings,
+    ]
+  );
+
   return (
-    <ProfileContext.Provider
-      value={{
-        profile,
-        isLoading,
-        partnerProfiles,
-        setProfile,
-        logout,
-        getDisplayName,
-        getAvatarUri,
-        updatePartnerProfile,
-        saveProfileSettings,
-      }}
-    >
+    <ProfileContext.Provider value={contextValue}>
       {children}
     </ProfileContext.Provider>
   );

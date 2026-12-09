@@ -13,6 +13,9 @@ on:
           - build-apk
           - build-production
 
+permissions:
+  contents: read
+
 jobs:
   eas:
     name: Expo EAS (${{ inputs.action || 'update' }})
@@ -48,6 +51,10 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
           EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
+          EXPO_PUBLIC_ENABLE_SUPABASE_AUTH: ${{ secrets.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH }}
+          EXPO_PUBLIC_JAVIER_EMAIL: ${{ secrets.EXPO_PUBLIC_JAVIER_EMAIL }}
+          EXPO_PUBLIC_KARLA_EMAIL: ${{ secrets.EXPO_PUBLIC_KARLA_EMAIL }}
+          EXPO_PUBLIC_TMDB_API_KEY: ${{ secrets.EXPO_PUBLIC_TMDB_API_KEY }}
         run: eas update --auto --non-interactive
 
       - name: Trigger EAS Android APK Build (Preview)
@@ -58,6 +65,10 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
           EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
+          EXPO_PUBLIC_ENABLE_SUPABASE_AUTH: ${{ secrets.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH }}
+          EXPO_PUBLIC_JAVIER_EMAIL: ${{ secrets.EXPO_PUBLIC_JAVIER_EMAIL }}
+          EXPO_PUBLIC_KARLA_EMAIL: ${{ secrets.EXPO_PUBLIC_KARLA_EMAIL }}
+          EXPO_PUBLIC_TMDB_API_KEY: ${{ secrets.EXPO_PUBLIC_TMDB_API_KEY }}
         run: eas build --platform android --profile preview --non-interactive --no-wait
 
       - name: Trigger EAS Production Build
@@ -68,4 +79,8 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_COUPLE_PIN: ${{ secrets.EXPO_PUBLIC_COUPLE_PIN }}
           EXPO_PUBLIC_VAULT_KEY: ${{ secrets.EXPO_PUBLIC_VAULT_KEY }}
+          EXPO_PUBLIC_ENABLE_SUPABASE_AUTH: ${{ secrets.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH }}
+          EXPO_PUBLIC_JAVIER_EMAIL: ${{ secrets.EXPO_PUBLIC_JAVIER_EMAIL }}
+          EXPO_PUBLIC_KARLA_EMAIL: ${{ secrets.EXPO_PUBLIC_KARLA_EMAIL }}
+          EXPO_PUBLIC_TMDB_API_KEY: ${{ secrets.EXPO_PUBLIC_TMDB_API_KEY }}
         run: eas build --platform all --profile production --non-interactive --no-wait

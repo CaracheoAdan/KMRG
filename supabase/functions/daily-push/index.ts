@@ -40,6 +40,18 @@ interface CoupleEventRow {
   event_time: string;
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const bufA = enc.encode(a);
+  const bufB = enc.encode(b);
+  const maxLen = Math.max(bufA.length, bufB.length);
+  let diff = bufA.length ^ bufB.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 function getMexicoCityToday(): string {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Mexico_City',
@@ -62,18 +74,20 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Verificación opcional de secreto de cron o Authorization Bearer (service_role desde pg_cron)
+    // Verificación obligatoria (fail-closed) en tiempo constante: exige x-cron-secret válido o Bearer service_role desde pg_cron
     const cronSecret = Deno.env.get('CRON_SECRET');
-    if (cronSecret) {
-      const provided = req.headers.get('x-cron-secret');
-      const authHeader = req.headers.get('authorization') ?? '';
-      const hasValidServiceRole = authHeader === `Bearer ${serviceRoleKey}`;
-      if (provided !== cronSecret && !hasValidServiceRole) {
-        return new Response(JSON.stringify({ error: 'No autorizado' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
+    const provided = req.headers.get('x-cron-secret') ?? '';
+    const authHeader = req.headers.get('authorization') ?? '';
+    const hasValidCronSecret = Boolean(cronSecret && provided && timingSafeEqual(provided, cronSecret));
+    const hasValidServiceRole = Boolean(
+      serviceRoleKey && authHeader && timingSafeEqual(authHeader, `Bearer ${serviceRoleKey}`)
+    );
+
+    if (!hasValidCronSecret && !hasValidServiceRole) {
+      return new Response(JSON.stringify({ error: 'No autorizado' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     const supabase = createClient(supabaseUrl, serviceRoleKey);
@@ -81,9 +95,13 @@ Deno.serve(async (req: Request) => {
     const todayMonthDay = todayStr.slice(5); // MM-DD
 
     // 1. Obtener tokens push activos por perfil
-    const { data: tokenRows } = await supabase
+    const { data: tokenRows, error: tokenErr } = await supabase
       .from('push_tokens')
       .select('profile, token');
+    if (tokenErr) {
+      console.error('[daily-push] Error leyendo push_tokens:', tokenErr.message);
+      throw new Error(`Error leyendo push_tokens: ${tokenErr.message}`);
+    }
 
     const tokensByProfile = new Map<string, string[]>();
     for (const row of (tokenRows ?? []) as PushTokenRow[]) {
@@ -104,11 +122,14 @@ Deno.serve(async (req: Request) => {
     }> = [];
 
     // 2. Cartas programadas para hoy no leídas
-    const { data: todayMessages } = await supabase
+    const { data: todayMessages, error: msgErr } = await supabase
       .from('messages')
       .select('id, sender, recipient, scheduled_date')
       .eq('scheduled_date', todayStr)
       .eq('is_read', false);
+    if (msgErr) {
+      console.warn('[daily-push] Error leyendo messages:', msgErr.message);
+    }
 
     for (const msg of (todayMessages ?? []) as MessageRow[]) {
       const recipient = msg.recipient === 'Ella' ? 'Karla' : msg.recipient || 'Karla';
@@ -127,9 +148,12 @@ Deno.serve(async (req: Request) => {
     }
 
     // 3. Fechas importantes (aniversarios, mesiversarios, cumpleaños, etc.)
-    const { data: importantDates } = await supabase
+    const { data: importantDates, error: datesErr } = await supabase
       .from('important_dates')
       .select('id, title, kind, date, recurring_yearly');
+    if (datesErr) {
+      console.warn('[daily-push] Error leyendo important_dates:', datesErr.message);
+    }
 
     const todayDay = todayStr.slice(8, 10); // DD
 
@@ -162,10 +186,13 @@ Deno.serve(async (req: Request) => {
     }
 
     // 4. Eventos del calendario compartido para hoy
-    const { data: coupleEvents } = await supabase
+    const { data: coupleEvents, error: eventsErr } = await supabase
       .from('couple_events')
       .select('id, title, event_date, event_time')
       .eq('event_date', todayStr);
+    if (eventsErr) {
+      console.warn('[daily-push] Error leyendo couple_events:', eventsErr.message);
+    }
 
     for (const ev of (coupleEvents ?? []) as CoupleEventRow[]) {
       if (allTokens.length > 0) {
@@ -181,9 +208,12 @@ Deno.serve(async (req: Request) => {
     }
 
     // 5. "Un día como hoy" (aniversario anual de recuerdos/fotos en milestones)
-    const { data: milestones } = await supabase
+    const { data: milestones, error: milestonesErr } = await supabase
       .from('milestones')
       .select('id, title, date');
+    if (milestonesErr) {
+      console.warn('[daily-push] Error leyendo milestones:', milestonesErr.message);
+    }
 
     const currentYear = Number(todayStr.slice(0, 4));
     for (const m of (milestones ?? []) as Array<{ id: string; title: string; date: string }>) {
@@ -258,12 +288,15 @@ Deno.serve(async (req: Request) => {
         }
 
         if (staleTokens.length > 0) {
-          await supabase.from('push_tokens').delete().in('token', staleTokens);
+          const { error: delErr } = await supabase.from('push_tokens').delete().in('token', staleTokens);
+          if (delErr) {
+            console.warn('[daily-push] Error limpiando tokens obsoletos:', delErr.message);
+          }
         }
 
         if (okTickets > 0) {
           sentCount += okTickets;
-          await supabase.from('push_log').upsert(
+          const { error: logErr } = await supabase.from('push_log').upsert(
             [
               {
                 dedup_key: item.dedupKey,
@@ -272,7 +305,15 @@ Deno.serve(async (req: Request) => {
             ],
             { onConflict: 'dedup_key', ignoreDuplicates: true },
           );
+          if (logErr) {
+            console.warn('[daily-push] Error guardando push_log:', logErr.message);
+          }
         }
+      } else {
+        const errText = await expoRes.text().catch(() => '');
+        console.error(
+          `[daily-push] Expo Push API respondió ${expoRes.status} para ${item.dedupKey}: ${errText}`
+        );
       }
     }
 

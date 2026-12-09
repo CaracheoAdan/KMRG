@@ -7,6 +7,9 @@ on:
       - 'supabase/functions/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   deploy-functions:
     name: Deploy daily-push Edge Function
@@ -27,7 +30,7 @@ jobs:
           SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_ID" ]; then
-            echo "SUPABASE_ACCESS_TOKEN o SUPABASE_PROJECT_ID no configurados; omitiendo despliegue remoto."
-            exit 0
+            echo "::error::SUPABASE_ACCESS_TOKEN o SUPABASE_PROJECT_ID no configurados."
+            exit 1
           fi
-          supabase functions deploy daily-push --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy daily-push --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"

@@ -2,18 +2,21 @@
   "name": "kmrg-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "Monorepo KMRG: Backend (Node.js + PostgreSQL) y Mobile App (React Native + Expo)",
+  "description": "KMRG: App Móvil de pareja (React Native + Expo + Supabase)",
   "workspaces": [
-    "backend",
     "mobile-app"
   ],
+  "overrides": {
+    "@types/react": "~19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0"
+  },
   "scripts": {
-    "dev:backend": "npm --workspace=backend run dev",
     "dev:mobile": "npm --workspace=mobile-app run start",
-    "build:backend": "npm --workspace=backend run build",
     "build:apk": "npm --prefix mobile-app exec -- eas build -p android --profile preview",
-    "test": "npm --workspace=backend test && npm --workspace=mobile-app test",
-    "typecheck": "npx tsc --noEmit -p backend && npx tsc --noEmit -p mobile-app",
+    "test": "npm --workspace=mobile-app test",
+    "typecheck": "npx tsc --noEmit -p mobile-app",
     "postinstall": "node scripts/patch-expo-notifications.js"
   },
   "keywords": [],

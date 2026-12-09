@@ -22,6 +22,7 @@ import {
   getConfiguredEmailForProfile,
   isSupabaseAuthEnabled,
   signInCoupleWithSupabaseAuth,
+  signOutCoupleSupabaseAuth,
 } from '../services/SupabaseAuthService';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -94,6 +95,28 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }
   };
 
+  const registerFailedAttempt = async (title: string, message: string) => {
+    const nextAttempts = failedAttempts + 1;
+    setFailedAttempts(nextAttempts);
+    setPinError(true);
+    await AsyncStorage.setItem(FAILED_ATTEMPTS_KEY, String(nextAttempts));
+
+    if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+      const lockUntil = Date.now() + LOCKOUT_SECONDS * 1000;
+      setLockoutRemaining(LOCKOUT_SECONDS);
+      await AsyncStorage.setItem(LOCKOUT_UNTIL_KEY, String(lockUntil));
+      Alert.alert(
+        'Seguridad Activada',
+        `Se alcanzó el límite de intentos. Espera ${LOCKOUT_SECONDS} segundos para volver a intentarlo.`
+      );
+    } else {
+      Alert.alert(
+        title,
+        `${message} (${MAX_PIN_ATTEMPTS - nextAttempts} intentos restantes).`
+      );
+    }
+  };
+
   const handleConfirm = async () => {
     if (!selectedRole || authBusy) return;
 
@@ -110,10 +133,24 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
       const res = await signInCoupleWithSupabaseAuth(authEmail, authPassword);
       setAuthBusy(false);
       if (!res.ok) {
-        setPinError(true);
-        Alert.alert('Acceso denegado', res.error || 'Verifica tu correo y contraseña.');
+        await registerFailedAttempt(
+          'Acceso denegado',
+          res.error || 'Verifica tu correo y contraseña'
+        );
         return;
       }
+
+      const expectedEmail = getConfiguredEmailForProfile(selectedRole);
+      const signedInEmail = (res.email || authEmail).trim().toLowerCase();
+      if (expectedEmail && signedInEmail !== expectedEmail) {
+        await signOutCoupleSupabaseAuth();
+        await registerFailedAttempt(
+          'Cuenta no coincide con el perfil',
+          `El correo ingresado no corresponde al perfil de ${selectedRole}`
+        );
+        return;
+      }
+
       setFailedAttempts(0);
       await AsyncStorage.multiRemove([LOCKOUT_UNTIL_KEY, FAILED_ATTEMPTS_KEY]);
       await setCurrentProfile(selectedRole);
@@ -122,25 +159,10 @@ export const WelcomeAuthScreen: React.FC<{ onAuthenticated: (profile: UserProfil
     }
 
     if (pin.trim() !== COUPLE_ACCESS_PIN) {
-      const nextAttempts = failedAttempts + 1;
-      setFailedAttempts(nextAttempts);
-      setPinError(true);
-      await AsyncStorage.setItem(FAILED_ATTEMPTS_KEY, String(nextAttempts));
-
-      if (nextAttempts >= MAX_PIN_ATTEMPTS) {
-        const lockUntil = Date.now() + LOCKOUT_SECONDS * 1000;
-        setLockoutRemaining(LOCKOUT_SECONDS);
-        await AsyncStorage.setItem(LOCKOUT_UNTIL_KEY, String(lockUntil));
-        Alert.alert(
-          'Seguridad Activada',
-          `Se alcanzó el límite de intentos. Espera ${LOCKOUT_SECONDS} segundos para volver a intentarlo.`
-        );
-      } else {
-        Alert.alert(
-          'Código incorrecto',
-          `Verifica tu código privado de pareja (${MAX_PIN_ATTEMPTS - nextAttempts} intentos restantes).`
-        );
-      }
+      await registerFailedAttempt(
+        'Código incorrecto',
+        'Verifica tu código privado de pareja'
+      );
       return;
     }
 

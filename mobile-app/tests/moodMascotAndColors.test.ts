@@ -21,7 +21,7 @@ describe('Emociones (MoodMascot) y Paleta de Colores', () => {
   });
 
   it('todas las emociones tienen ícono vectorial definido sin faltar campos', () => {
-    assert.equal(PRESET_FEELINGS.length, 13);
+    assert.ok(PRESET_FEELINGS.length >= 30, `Se esperaban >= 30 emociones, hay ${PRESET_FEELINGS.length}`);
     for (const f of PRESET_FEELINGS) {
       assert.ok(f.icon && f.icon.length > 0, `Falta icono en ${f.id}`);
       assert.ok(f.auraColor.startsWith('#'), `Color inválido en ${f.id}`);

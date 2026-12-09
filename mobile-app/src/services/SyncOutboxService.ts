@@ -115,34 +115,82 @@ export async function removeSyncMutation(stateKey: string): Promise<void> {
   }
 }
 
+export const MAX_OUTBOX_ATTEMPTS = 12;
+
+let activeFlushPromise: Promise<FlushOutboxResult> | null = null;
+
 /**
  * Intenta enviar todas las mutaciones pendientes usando el dispatcher provisto.
- * Si un ítem falla, permanece en la cola con su contador de intentos incrementado.
+ * - Serializa ejecuciones concurrentes (in-flight lock) para evitar envíos duplicados.
+ * - Preserva mutaciones nuevas o con revisión mayor encoladas durante el flush.
+ * - Descarta ítems que excedan MAX_OUTBOX_ATTEMPTS para evitar bucles infinitos.
  */
 export async function flushSyncOutbox(
   dispatcher: (item: OutboxMutationItem) => Promise<boolean>,
 ): Promise<FlushOutboxResult> {
-  const queue = await getSyncOutbox();
-  if (queue.length === 0) {
-    return { flushed: 0, remaining: 0 };
+  if (activeFlushPromise) {
+    return activeFlushPromise;
   }
 
-  let flushed = 0;
-  const remaining: OutboxMutationItem[] = [];
-
-  for (const item of queue) {
-    try {
-      const ok = await dispatcher(item);
-      if (ok) {
-        flushed += 1;
-      } else {
-        remaining.push({ ...item, attempts: item.attempts + 1 });
-      }
-    } catch {
-      remaining.push({ ...item, attempts: item.attempts + 1 });
+  activeFlushPromise = (async (): Promise<FlushOutboxResult> => {
+    const snapshot = await getSyncOutbox();
+    if (snapshot.length === 0) {
+      return { flushed: 0, remaining: 0 };
     }
-  }
 
-  await persistSyncOutbox(remaining);
-  return { flushed, remaining: remaining.length };
+    let flushed = 0;
+    const processedRevisions = new Map<string, number>();
+    const failedByKey = new Map<string, OutboxMutationItem>();
+
+    for (const item of snapshot) {
+      processedRevisions.set(item.stateKey, item.revision);
+      try {
+        const ok = await dispatcher(item);
+        if (ok) {
+          flushed += 1;
+        } else if (item.attempts + 1 < MAX_OUTBOX_ATTEMPTS) {
+          failedByKey.set(item.stateKey, { ...item, attempts: item.attempts + 1 });
+        }
+      } catch {
+        if (item.attempts + 1 < MAX_OUTBOX_ATTEMPTS) {
+          failedByKey.set(item.stateKey, { ...item, attempts: item.attempts + 1 });
+        }
+      }
+    }
+
+    // Releer la cola actual por si llegaron mutaciones nuevas mientras corrían los awaits
+    const latestQueue = await getSyncOutbox();
+    const nextQueue: OutboxMutationItem[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const current of latestQueue) {
+      const processedRev = processedRevisions.get(current.stateKey);
+      if (processedRev === undefined || current.revision > processedRev) {
+        // Mutación nueva o más reciente encolada durante el flush: conservarla intacta
+        nextQueue.push(current);
+        seenKeys.add(current.stateKey);
+      } else {
+        const failed = failedByKey.get(current.stateKey);
+        if (failed) {
+          nextQueue.push(failed);
+          seenKeys.add(current.stateKey);
+        }
+      }
+    }
+
+    for (const [key, failed] of failedByKey.entries()) {
+      if (!seenKeys.has(key)) {
+        nextQueue.push(failed);
+      }
+    }
+
+    await persistSyncOutbox(nextQueue);
+    return { flushed, remaining: nextQueue.length };
+  })();
+
+  try {
+    return await activeFlushPromise;
+  } finally {
+    activeFlushPromise = null;
+  }
 }

@@ -210,19 +210,20 @@ export async function saveCoupleEvent(input: UpsertCoupleEventInput): Promise<Co
   const saved = await upsertRow<CoupleEvent>(TABLE, row);
   void rescheduleAllFeatureReminders();
 
-  if (!input.id) {
-    try {
-      const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
-      const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
-      const timeLabel = cleanTime ? ` a las ${cleanTime}` : '';
-      void sendPartnerPushNotification(
-        partner,
-        `📅 Nueva cita con ${senderName}`,
-        `${senderName} agendó: "${cleanTitle}" (${cleanDate}${timeLabel}).`,
-        { type: 'COUPLE_EVENT_ADDED', eventId: saved.id, sender: input.created_by }
-      );
-    } catch {}
-  }
+  try {
+    const partner: UserProfile = input.created_by === 'Javier' ? 'Karla' : 'Javier';
+    const senderName = input.created_by === 'Karla' ? 'Karlita' : 'Javier';
+    const timeLabel = cleanTime ? ` a las ${cleanTime}` : '';
+    const isUpdate = Boolean(input.id);
+    void sendPartnerPushNotification(
+      partner,
+      isUpdate ? `📅 Cita actualizada por ${senderName}` : `📅 Nueva cita con ${senderName}`,
+      isUpdate
+        ? `${senderName} actualizó: "${cleanTitle}" (${cleanDate}${timeLabel}).`
+        : `${senderName} agendó: "${cleanTitle}" (${cleanDate}${timeLabel}).`,
+      { type: isUpdate ? 'COUPLE_EVENT_UPDATED' : 'COUPLE_EVENT_ADDED', eventId: saved.id, sender: input.created_by }
+    );
+  } catch {}
 
   return saved;
 }

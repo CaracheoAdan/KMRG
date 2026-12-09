@@ -28,6 +28,7 @@ export function calculateHandPips(hand: DominoTile[]): number {
 }
 
 export const DOMINO_TARGET_SCORE = 100;
+export const DOMINO_INITIAL_HAND_SIZE = 7;
 
 /**
  * Regla oficial de salida de dominó:
@@ -75,8 +76,10 @@ export function determineStartingPlayer(
 
   const bestK = maxTileScore(handKarla);
   const bestJ = maxTileScore(handJavier);
+  const highPipK = bestK.tile ? Math.max(bestK.tile.left, bestK.tile.right) : -1;
+  const highPipJ = bestJ.tile ? Math.max(bestJ.tile.left, bestJ.tile.right) : -1;
 
-  if (bestK.score >= bestJ.score) {
+  if (bestK.score > bestJ.score || (bestK.score === bestJ.score && highPipK >= highPipJ)) {
     return {
       starter: 'Karla',
       reason: `${nameK} inicia por mayor ficha ${bestK.tile?.left}-${bestK.tile?.right}`,
@@ -119,35 +122,95 @@ export function getPlayableTiles(
 
 export function startNewDominoGame(
   starterOverride?: UserProfile,
-  names?: { Karla: string; Javier: string }
+  _names?: { Karla: string; Javier: string }
 ): DominoState {
   const shuffled = shuffleArray(ALL_DOMINO_TILES);
-  const handKarla = shuffled.slice(0, 7);
-  const handJavier = shuffled.slice(7, 14);
-  const boneyard = shuffled.slice(14); // 14 fichas en el pozo
-
-  const startInfo = determineStartingPlayer(handKarla, handJavier, names);
-  const starter = starterOverride || startInfo.starter;
 
   return {
-    phase: 'playing',
+    phase: 'picking',
     board: [],
     openLeft: null,
     openRight: null,
-    handKarla,
-    handJavier,
-    boneyard,
-    turn: starter,
+    handKarla: [],
+    handJavier: [],
+    boneyard: shuffled, // Las 28 fichas volteadas en la mesa listas para recoger
+    turn: starterOverride || 'Karla',
     winner: null,
     winsKarla: 0,
     winsJavier: 0,
     scoreKarla: 0,
     scoreJavier: 0,
-    openingTileId: startInfo.openingTileId,
+    openingTileId: null,
     consecutivePasses: 0,
-    lastAction: `¡Mesa servida! ${startInfo.reason}`,
+    lastAction: '¡Fichas volteadas! Cada quien elija sus 7 fichas.',
     updatedAt: Date.now(),
     version: 1,
+  };
+}
+
+/**
+ * Permite a un jugador recoger una ficha volteada de la mesa durante la fase `picking`.
+ * Cuando ambos completan sus 7 fichas, pasa automáticamente a `playing` y define
+ * quién inicia según la regla oficial (mula/doble más alta).
+ */
+export function pickInitialDominoTile(
+  dom: DominoState,
+  player: UserProfile,
+  tileIndex: number,
+  names?: { Karla: string; Javier: string }
+): DominoState | null {
+  if (dom.phase !== 'picking') return null;
+  const myHand = player === 'Karla' ? dom.handKarla : dom.handJavier;
+  if (myHand.length >= DOMINO_INITIAL_HAND_SIZE) return null;
+  if (tileIndex < 0 || tileIndex >= dom.boneyard.length) return null;
+
+  const pickedTile = dom.boneyard[tileIndex];
+  if (!pickedTile) return null;
+
+  const nextBoneyard = dom.boneyard.filter((_, idx) => idx !== tileIndex);
+  const nextHandKarla =
+    player === 'Karla' ? [...dom.handKarla, pickedTile] : [...dom.handKarla];
+  const nextHandJavier =
+    player === 'Javier' ? [...dom.handJavier, pickedTile] : [...dom.handJavier];
+
+  const nameK = names?.Karla || 'Karlita';
+  const nameJ = names?.Javier || 'Javier';
+  const playerLabel = player === 'Karla' ? nameK : nameJ;
+  const otherLabel = player === 'Karla' ? nameJ : nameK;
+
+  if (
+    nextHandKarla.length >= DOMINO_INITIAL_HAND_SIZE &&
+    nextHandJavier.length >= DOMINO_INITIAL_HAND_SIZE
+  ) {
+    const startInfo = determineStartingPlayer(nextHandKarla, nextHandJavier, names);
+    return {
+      ...dom,
+      phase: 'playing',
+      handKarla: nextHandKarla,
+      handJavier: nextHandJavier,
+      boneyard: nextBoneyard,
+      turn: startInfo.starter,
+      openingTileId: startInfo.openingTileId,
+      lastAction: `¡A jugar! ${startInfo.reason}`,
+      updatedAt: Date.now(),
+      version: (dom.version || 0) + 1,
+    };
+  }
+
+  const nextCount = player === 'Karla' ? nextHandKarla.length : nextHandJavier.length;
+  const actionText =
+    nextCount >= DOMINO_INITIAL_HAND_SIZE
+      ? `¡${playerLabel} ya tiene sus 7 fichas! Falta ${otherLabel}.`
+      : `${playerLabel} recogió ${nextCount}/${DOMINO_INITIAL_HAND_SIZE} fichas`;
+
+  return {
+    ...dom,
+    handKarla: nextHandKarla,
+    handJavier: nextHandJavier,
+    boneyard: nextBoneyard,
+    lastAction: actionText,
+    updatedAt: Date.now(),
+    version: (dom.version || 0) + 1,
   };
 }
 

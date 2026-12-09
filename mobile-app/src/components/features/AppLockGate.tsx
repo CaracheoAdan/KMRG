@@ -28,7 +28,9 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
   const { colors, primaryColor } = useTheme();
   const { getDisplayName, profile } = useProfile();
 
+  const [isCheckingLock, setIsCheckingLock] = useState(Platform.OS !== 'web');
   const [isLocked, setIsLocked] = useState(false);
+  const [isPrivacyShieldVisible, setIsPrivacyShieldVisible] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -72,9 +74,11 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
 
       if (settings.enabled && Platform.OS !== 'web') {
         setIsLocked(true);
+        setIsCheckingLock(false);
         void runUnlockPrompt();
       } else {
         setIsLocked(false);
+        setIsCheckingLock(false);
       }
     })();
 
@@ -83,6 +87,7 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
       graceSecondsRef.current = next.graceSeconds;
       if (!next.enabled) {
         setIsLocked(false);
+        setIsPrivacyShieldVisible(false);
         setAuthError(null);
       }
     });
@@ -93,10 +98,15 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
     };
   }, [runUnlockPrompt]);
 
-  // Vigilar el paso a segundo plano y regreso
+  // Vigilar el paso a segundo plano y regreso (incluye cortina de privacidad para el app switcher)
   useEffect(() => {
     const handleAppStateChange = async (nextState: AppStateStatus) => {
       if (nextState === 'background' || nextState === 'inactive') {
+        // Ignorar transiciones provocadas por el propio diálogo biométrico del sistema
+        if (authInFlightRef.current) return;
+        if (enabledRef.current && Platform.OS !== 'web') {
+          setIsPrivacyShieldVisible(true);
+        }
         if (backgroundedAtRef.current === null) {
           backgroundedAtRef.current = Date.now();
         }
@@ -104,6 +114,8 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
       }
 
       if (nextState === 'active') {
+        setIsPrivacyShieldVisible(false);
+        if (authInFlightRef.current) return;
         const bgAt = backgroundedAtRef.current;
         backgroundedAtRef.current = null;
         if (!enabledRef.current || bgAt === null || Platform.OS === 'web') return;
@@ -126,7 +138,18 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
 
   return (
     <View style={styles.root}>
-      {children}
+      {isCheckingLock ? null : children}
+      {isCheckingLock || isPrivacyShieldVisible ? (
+        <View
+          style={[styles.overlay, { backgroundColor: colors.background }]}
+          accessibilityViewIsModal
+        >
+          <View style={[styles.iconCircle, { backgroundColor: `${primaryColor}18` }]}>
+            <Ionicons name="lock-closed" size={32} color={primaryColor} />
+          </View>
+          <Text style={[styles.brand, { color: primaryColor }]}>KMRG</Text>
+        </View>
+      ) : null}
       {isLocked ? (
         <View
           style={[styles.overlay, { backgroundColor: colors.background }]}

@@ -37,6 +37,10 @@ import {
   unsealHiddenData,
   sealGamesPayloadForNetwork,
 } from './sync/gamesCrypto';
+import {
+  determineStartingPlayer,
+  DOMINO_INITIAL_HAND_SIZE,
+} from '../components/games/domino/dominoLogic';
 
 const HOME_STATE_KEY = '@kmrg_couple_home_state_v2';
 const MOVIES_STATE_KEY = '@kmrg_couple_movies_state_v2';
@@ -220,19 +224,83 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
             version: Math.max(bSess.version || 0, iSess.version || 0),
           };
         } else {
-          const useInc =
-            (iSess.version || 0) !== (bSess.version || 0)
-              ? (iSess.version || 0) > (bSess.version || 0)
-              : (iSess.updatedAt || 0) !== (bSess.updatedAt || 0)
-              ? (iSess.updatedAt || 0) > (bSess.updatedAt || 0)
-              : iSess.completed ||
-                iSess.board.flat().filter((n) => n !== 0).length >=
-                  bSess.board.flat().filter((n) => n !== 0).length;
-          const chosen = useInc ? iSess : bSess;
-          mergedSession = {
-            ...chosen,
-            version: Math.max(bSess.version || 0, iSess.version || 0),
-          };
+          const bVer = typeof bSess.version === 'number' ? bSess.version : 0;
+          const iVer = typeof iSess.version === 'number' ? iSess.version : 0;
+          const bTs = typeof bSess.updatedAt === 'number' ? bSess.updatedAt : 0;
+          const iTs = typeof iSess.updatedAt === 'number' ? iSess.updatedAt : 0;
+
+          if (iVer !== bVer) {
+            const chosen = iVer > bVer ? iSess : bSess;
+            mergedSession = {
+              ...chosen,
+              version: Math.max(bVer, iVer),
+            };
+          } else {
+            // Ediciones concurrentes en la misma versión (ej. Karla y Javier colocan números a la vez):
+            // fusionar celda por celda para no perder el número de ninguno de los dos
+            const useInc =
+              iTs !== bTs
+                ? iTs > bTs
+                : iSess.completed ||
+                  iSess.board.flat().filter((n) => n !== 0).length >=
+                    bSess.board.flat().filter((n) => n !== 0).length;
+            const primary = useInc ? iSess : bSess;
+            const secondary = useInc ? bSess : iSess;
+
+            let mergedFromSecondary = false;
+            const mergedBoard = primary.board.map((row, r) =>
+              row.map((val, c) => {
+                const secVal = secondary.board?.[r]?.[c] ?? 0;
+                const solVal = primary.solution?.[r]?.[c];
+                if (val === 0 && secVal !== 0) {
+                  mergedFromSecondary = true;
+                  return secVal;
+                }
+                if (val !== solVal && secVal === solVal && secVal !== 0) {
+                  mergedFromSecondary = true;
+                  return secVal;
+                }
+                return val;
+              })
+            );
+
+            const mergedPlacedBy: Record<string, UserProfile> = {
+              ...(secondary.placedBy || {}),
+              ...(primary.placedBy || {}),
+            };
+            const mergedNotes: Record<string, number[]> = { ...(primary.notes || {}) };
+            for (let r = 0; r < 9; r++) {
+              for (let c = 0; c < 9; c++) {
+                const key = `${r}-${c}`;
+                if (mergedBoard[r][c] !== 0) {
+                  delete mergedNotes[key];
+                } else if (!mergedNotes[key] && secondary.notes?.[key]) {
+                  mergedNotes[key] = secondary.notes[key];
+                }
+              }
+            }
+
+            const isNowComplete =
+              Boolean(primary.completed || secondary.completed) ||
+              mergedBoard.every((row, r) =>
+                row.every((cell, c) => cell !== 0 && cell === primary.solution?.[r]?.[c])
+              );
+
+            mergedSession = {
+              ...primary,
+              board: mergedBoard,
+              notes: mergedNotes,
+              placedBy: mergedPlacedBy,
+              mistakes: Math.max(primary.mistakes || 0, secondary.mistakes || 0),
+              score: Math.max(primary.score || 0, secondary.score || 0),
+              completed: isNowComplete,
+              completedBy: isNowComplete
+                ? primary.completedBy || secondary.completedBy || null
+                : null,
+              updatedAt: Math.max(bTs, iTs),
+              version: Math.max(bVer, iVer) + (mergedFromSecondary ? 1 : 0),
+            };
+          }
         }
       }
       return {
@@ -392,26 +460,31 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
         }
       }
 
-      // Si se está reiniciando explícitamente a setup/idle
+      // Si se está reiniciando explícitamente a setup/idle o volviendo a invitación
       const isReset = isPhaseEarly(incBs.phase) && isPhaseLate(baseBs.phase);
-      const isNewGame = isPhaseEarly(incBs.phase);
+      const isLobbyPhase = incBs.phase === 'idle' || incBs.phase === 'invited';
+      const isClearingMatch = isReset || isLobbyPhase;
 
-      // Ready flags: respetar cambios explícitos del jugador que emite (confirmar o desbloquear "Modificar Flota")
-      // sin sobrescribir el estado de listo del otro jugador
-      const readyK = isReset
+      // Ready flags: cada jugador es autoridad sobre su propio estado de listo (confirmar o desbloquear "Modificar Flota")
+      // sin que una caché vieja de la pareja resucite un ready=true que ya se desbloqueó
+      const readyK = isClearingMatch
         ? incBs.readyKarla
         : incBs.lastUpdatedBy === 'Karla'
         ? incBs.readyKarla
+        : baseBs.lastUpdatedBy === 'Karla'
+        ? baseBs.readyKarla
         : (baseBs.readyKarla || incBs.readyKarla);
-      const readyJ = isReset
+      const readyJ = isClearingMatch
         ? incBs.readyJavier
         : incBs.lastUpdatedBy === 'Javier'
         ? incBs.readyJavier
+        : baseBs.lastUpdatedBy === 'Javier'
+        ? baseBs.readyJavier
         : (baseBs.readyJavier || incBs.readyJavier);
       const bothReady = readyK && readyJ;
 
       // Flota de Karla: preservar la confirmada si ya está lista
-      const fleetK = isReset
+      const fleetK = isClearingMatch
         ? (incBs.fleetKarla || baseBs.fleetKarla)
         : (incBs.readyKarla && Array.isArray(incBs.fleetKarla) && incBs.fleetKarla.length === 5)
         ? incBs.fleetKarla
@@ -422,7 +495,7 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
         : baseBs.fleetKarla;
 
       // Flota de Javier: preservar la confirmada si ya está lista
-      const fleetJ = isReset
+      const fleetJ = isClearingMatch
         ? (incBs.fleetJavier || baseBs.fleetJavier)
         : (incBs.readyJavier && Array.isArray(incBs.fleetJavier) && incBs.fleetJavier.length === 5)
         ? incBs.fleetJavier
@@ -433,34 +506,35 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
         : baseBs.fleetJavier;
 
       // Disparos acumulativos sin duplicados (ningún tiro confirmado se pierde)
-      const shotsK = isNewGame
+      const shotsK = isClearingMatch
         ? (incBs.shotsByKarla || [])
         : Array.from(new Set([...(baseBs.shotsByKarla || []), ...(incBs.shotsByKarla || [])]));
-      const shotsJ = isNewGame
+      const shotsJ = isClearingMatch
         ? (incBs.shotsByJavier || [])
         : Array.from(new Set([...(baseBs.shotsByJavier || []), ...(incBs.shotsByJavier || [])]));
 
       let phase = incBs.phase;
-      if (!isNewGame && (incBs.winner || baseBs.winner)) {
+      if (!isClearingMatch && (incBs.winner || baseBs.winner)) {
         phase = 'finished';
-      } else if (!isNewGame && (bothReady || incBs.phase === 'battle' || baseBs.phase === 'battle')) {
+      } else if (!isClearingMatch && (bothReady || incBs.phase === 'battle' || baseBs.phase === 'battle')) {
         phase = 'battle';
       }
 
       const baseTotalShots = (baseBs.shotsByKarla?.length || 0) + (baseBs.shotsByJavier?.length || 0);
       const incTotalShots = (incBs.shotsByKarla?.length || 0) + (incBs.shotsByJavier?.length || 0);
-      const lastShot = isNewGame
+      const lastShot = isClearingMatch
         ? null
         : incTotalShots >= baseTotalShots
         ? incBs.lastShot || baseBs.lastShot
         : baseBs.lastShot || incBs.lastShot;
 
-      const turn = isNewGame ? incBs.turn : (incTotalShots >= baseTotalShots ? incBs.turn : baseBs.turn);
+      const turn = isClearingMatch ? incBs.turn : (incTotalShots >= baseTotalShots ? incBs.turn : baseBs.turn);
+      const promotedToBattle = phase === 'battle' && incBs.phase === 'setup' && baseBs.phase === 'setup';
 
       return {
         ...baseBs,
         ...incBs,
-        version: Math.max(baseBs.version || 0, incBs.version || 0),
+        version: Math.max(baseBs.version || 0, incBs.version || 0) + (promotedToBattle ? 1 : 0),
         phase,
         readyKarla: readyK,
         readyJavier: readyJ,
@@ -470,7 +544,7 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
         shotsByJavier: shotsJ,
         turn,
         lastShot,
-        winner: isNewGame ? null : (incBs.winner || baseBs.winner || null),
+        winner: isClearingMatch ? null : (incBs.winner || baseBs.winner || null),
         winsKarla: Math.max(baseBs.winsKarla || 0, incBs.winsKarla || 0),
         winsJavier: Math.max(baseBs.winsJavier || 0, incBs.winsJavier || 0),
       };
@@ -551,15 +625,84 @@ export function mergeGamesStates(base: GamesState, incoming: GamesState): GamesS
       const incVer = typeof incDom.version === 'number' ? incDom.version : 0;
       const baseTs = typeof baseDom.updatedAt === 'number' ? baseDom.updatedAt : 0;
       const incTs = typeof incDom.updatedAt === 'number' ? incDom.updatedAt : 0;
+      const isActivePhase = (p: DominoState['phase']) => p === 'playing' || p === 'picking';
+
       let isIncomingFresher: boolean;
-      if (baseDom.phase === 'round_over' && incDom.phase === 'playing' && (incVer > baseVer || incTs >= baseTs)) {
+      if (baseDom.phase === 'round_over' && isActivePhase(incDom.phase) && (incVer > baseVer || incTs >= baseTs)) {
         isIncomingFresher = true;
-      } else if (incDom.phase === 'round_over' && baseDom.phase === 'playing' && (baseVer > incVer || baseTs >= incTs)) {
+      } else if (incDom.phase === 'round_over' && isActivePhase(baseDom.phase) && (baseVer > incVer || baseTs >= incTs)) {
         isIncomingFresher = false;
       } else {
         isIncomingFresher = incVer !== baseVer ? incVer > baseVer : incTs >= baseTs;
       }
+
       const active = isIncomingFresher ? incDom : baseDom;
+      const older = isIncomingFresher ? baseDom : incDom;
+
+      // Fusión concurrente segura durante la fase `picking` (ambos recogiendo fichas volteadas a la vez)
+      if (
+        baseDom.phase === 'picking' &&
+        incDom.phase === 'picking' &&
+        baseDom.board.length === 0 &&
+        incDom.board.length === 0 &&
+        Math.abs(baseVer - incVer) <= 14
+      ) {
+        const unionUnique = (primary: typeof active.handKarla, secondary: typeof active.handKarla) => {
+          const seen = new Set<string>();
+          const out: typeof active.handKarla = [];
+          for (const t of [...primary, ...secondary]) {
+            if (t?.id && !seen.has(t.id) && out.length < DOMINO_INITIAL_HAND_SIZE) {
+              seen.add(t.id);
+              out.push(t);
+            }
+          }
+          return out;
+        };
+
+        const mergedKarla = unionUnique(active.handKarla, older.handKarla);
+        const karlaIds = new Set(mergedKarla.map((t) => t.id));
+        const mergedJavier = unionUnique(
+          active.handJavier.filter((t) => !karlaIds.has(t.id)),
+          older.handJavier.filter((t) => !karlaIds.has(t.id)),
+        );
+        const allPickedIds = new Set([...mergedKarla.map((t) => t.id), ...mergedJavier.map((t) => t.id)]);
+        const remainingBoneyard = active.boneyard.filter((t) => t?.id && !allPickedIds.has(t.id));
+
+        if (
+          mergedKarla.length >= DOMINO_INITIAL_HAND_SIZE &&
+          mergedJavier.length >= DOMINO_INITIAL_HAND_SIZE
+        ) {
+          const startInfo = determineStartingPlayer(mergedKarla, mergedJavier);
+          return {
+            ...active,
+            phase: 'playing' as const,
+            handKarla: mergedKarla,
+            handJavier: mergedJavier,
+            boneyard: remainingBoneyard,
+            turn: startInfo.starter,
+            openingTileId: startInfo.openingTileId,
+            lastAction: `¡A jugar! ${startInfo.reason}`,
+            version: Math.max(baseVer, incVer),
+            winsKarla: Math.max(baseDom.winsKarla || 0, incDom.winsKarla || 0),
+            winsJavier: Math.max(baseDom.winsJavier || 0, incDom.winsJavier || 0),
+            scoreKarla: active.scoreKarla || 0,
+            scoreJavier: active.scoreJavier || 0,
+          };
+        }
+
+        return {
+          ...active,
+          handKarla: mergedKarla,
+          handJavier: mergedJavier,
+          boneyard: remainingBoneyard,
+          version: Math.max(baseVer, incVer),
+          winsKarla: Math.max(baseDom.winsKarla || 0, incDom.winsKarla || 0),
+          winsJavier: Math.max(baseDom.winsJavier || 0, incDom.winsJavier || 0),
+          scoreKarla: active.scoreKarla || 0,
+          scoreJavier: active.scoreJavier || 0,
+        };
+      }
+
       return {
         ...active,
         version: Math.max(baseVer, incVer),
@@ -1059,6 +1202,33 @@ async function saveAndBroadcastState<T>(
   }
 
   try {
+    // Para juegos en tiempo real, fusionar con el último estado remoto antes de hacer UPSERT
+    // evita que dos acciones simultáneas (ej. ambos pulsan "Flota Lista" o colocan números en Sudoku)
+    // se sobrescriban entre sí en couple_states.
+    if (syncType === 'sync_games_state' && merger && coupleStatesTableAvailable !== false) {
+      const { data: remoteRows, error: remoteErr } = await supabase
+        .from('couple_states')
+        .select('payload')
+        .eq('state_key', syncType)
+        .limit(1);
+
+      if (!remoteErr && Array.isArray(remoteRows) && remoteRows.length > 0) {
+        const remotePayload = remoteRows[0]?.payload;
+        if (remotePayload && typeof remotePayload === 'object') {
+          const remoteNorm = normalizer ? normalizer(remotePayload as T) : (remotePayload as T);
+          cleanState = merger(remoteNorm, cleanState as T);
+          try {
+            await AsyncStorage.setItem(localKey, JSON.stringify(cleanState));
+            lastSyncFetchMs.set(syncType, Date.now());
+          } catch {
+            // Ignorar error local
+          }
+        }
+      } else if (remoteErr && isMissingCoupleStatesTableError(remoteErr)) {
+        coupleStatesTableAvailable = false;
+      }
+    }
+
     const networkPayload =
       syncType === 'sync_games_state'
         ? sealGamesPayloadForNetwork(cleanState as GamesState)
@@ -1120,24 +1290,90 @@ async function saveAndBroadcastState<T>(
   return cleanState as T;
 }
 
+function mergeOutboxPayloadWithRemote(
+  stateKey: string,
+  queuedPayload: Record<string, unknown>,
+  remotePayload: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  if (!remotePayload || typeof remotePayload !== 'object') {
+    return queuedPayload;
+  }
+  try {
+    if (stateKey === 'sync_home_state') {
+      return mergeHomeStates(
+        { ...DEFAULT_HOME_STATE, ...(queuedPayload as Partial<HomeState>) },
+        { ...DEFAULT_HOME_STATE, ...(remotePayload as Partial<HomeState>) },
+      ) as unknown as Record<string, unknown>;
+    }
+    if (stateKey === 'sync_movies_state') {
+      return mergeMoviesStates(
+        { ...DEFAULT_MOVIES_STATE, ...(queuedPayload as Partial<MoviesAndPlansState>) },
+        { ...DEFAULT_MOVIES_STATE, ...(remotePayload as Partial<MoviesAndPlansState>) },
+      ) as unknown as Record<string, unknown>;
+    }
+    if (stateKey === 'sync_games_state') {
+      const normalizedQueued = normalizeGamesState({
+        ...DEFAULT_GAMES_STATE,
+        ...(queuedPayload as Partial<GamesState>),
+      });
+      const normalizedRemote = normalizeGamesState({
+        ...DEFAULT_GAMES_STATE,
+        ...(remotePayload as Partial<GamesState>),
+      });
+      const merged = mergeGamesStates(normalizedQueued, normalizedRemote);
+      return sealGamesPayloadForNetwork(merged);
+    }
+    if (stateKey === 'sync_places_state') {
+      return mergeSpecialPlaces(
+        { ...DEFAULT_PLACES_STATE, ...(queuedPayload as Partial<SpecialPlacesState>) },
+        { ...DEFAULT_PLACES_STATE, ...(remotePayload as Partial<SpecialPlacesState>) },
+      ) as unknown as Record<string, unknown>;
+    }
+  } catch {
+    // Si falla la fusión, usar el payload encolado original
+  }
+  return queuedPayload;
+}
+
 /**
- * Reintenta enviar todas las mutaciones offline pendientes en la cola Outbox.
+ * Reintenta enviar todas las mutaciones offline pendientes en la cola Outbox,
+ * fusionando primero con el estado remoto más reciente para no pisar ediciones de la pareja.
  */
 export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
   return flushSyncOutbox(async (item) => {
+    let payloadToSend = item.payload;
+
     if (coupleStatesTableAvailable !== false) {
+      try {
+        const { data: remoteRow, error: fetchErr } = await supabase
+          .from('couple_states')
+          .select('payload')
+          .eq('state_key', item.stateKey)
+          .maybeSingle();
+
+        if (!fetchErr && remoteRow?.payload && typeof remoteRow.payload === 'object') {
+          payloadToSend = mergeOutboxPayloadWithRemote(
+            item.stateKey,
+            item.payload,
+            remoteRow.payload as Record<string, unknown>,
+          );
+        }
+      } catch {
+        // Continuar con el payload encolado si no se pudo leer remoto
+      }
+
       const { error: upsertErr } = await supabase.from('couple_states').upsert(
         {
           state_key: item.stateKey,
           sender: item.sender,
-          payload: item.payload,
+          payload: payloadToSend,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'state_key' },
       );
       if (!upsertErr) {
         coupleStatesTableAvailable = true;
-        lastBroadcastSerialized.set(item.stateKey, JSON.stringify(item.payload));
+        lastBroadcastSerialized.set(item.stateKey, JSON.stringify(payloadToSend));
         return true;
       }
       if (!isMissingCoupleStatesTableError(upsertErr)) {
@@ -1150,11 +1386,11 @@ export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
       {
         sender: item.sender,
         type: item.stateKey,
-        payload: item.payload,
+        payload: payloadToSend,
       },
     ]);
     if (!insertErr) {
-      lastBroadcastSerialized.set(item.stateKey, JSON.stringify(item.payload));
+      lastBroadcastSerialized.set(item.stateKey, JSON.stringify(payloadToSend));
       return true;
     }
     return false;
@@ -1197,7 +1433,13 @@ export function subscribeHomeState(listener: (s: HomeState) => void): () => void
 
 export function notifyHomeState(state: HomeState): void {
   const clean = normalizeHomeState(state);
-  homeStateListeners.forEach((l) => l(clean));
+  homeStateListeners.forEach((l) => {
+    try {
+      l(clean);
+    } catch {
+      // Ignorar errores en listeners de UI
+    }
+  });
 }
 
 export async function applyIncomingRealtimeHomeState(
