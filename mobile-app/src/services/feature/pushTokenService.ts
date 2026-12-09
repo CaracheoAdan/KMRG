@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../../config/supabase';
+import { getCurrentCoupleId } from '../SupabaseAuthService';
 import { UserProfile } from '../../types';
 
 const HOME_STATE_KEY = '@kmrg_couple_home_state_v2';
@@ -13,16 +14,18 @@ export async function savePushToken(profile: UserProfile, token: string): Promis
     await AsyncStorage.setItem(`${PARTNER_TOKEN_CACHE_PREFIX}${profile}`, cleanToken);
   } catch {}
   try {
+    const coupleId = await getCurrentCoupleId();
     await supabase.from('push_tokens').upsert(
       [
         {
+          ...(coupleId ? { couple_id: coupleId } : {}),
           profile,
           token: cleanToken,
           platform: Platform.OS,
           updated_at: new Date().toISOString(),
         },
       ],
-      { onConflict: 'profile' }
+      { onConflict: coupleId ? 'couple_id,profile' : 'profile' }
     );
   } catch {
     // Ignorar errores de red o tabla no provisionada aún

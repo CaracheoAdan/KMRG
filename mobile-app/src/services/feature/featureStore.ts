@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../config/supabase';
+import { getCurrentCoupleId } from '../SupabaseAuthService';
 
 /**
  * Almacén genérico "offline-first" para las tablas relacionales de Features v2
@@ -70,9 +71,15 @@ async function writePending(ops: PendingOp[]): Promise<void> {
 async function runOp(op: PendingOp): Promise<boolean> {
   try {
     if (op.kind === 'upsert') {
+      const coupleId = await getCurrentCoupleId();
+      const rowWithCouple = coupleId ? { couple_id: coupleId, ...op.row } : op.row;
+      const resolvedConflict =
+        op.onConflict && coupleId && !op.onConflict.includes('couple_id')
+          ? `couple_id,${op.onConflict}`
+          : op.onConflict;
       const { error } = await supabase
         .from(op.table)
-        .upsert([op.row], op.onConflict ? { onConflict: op.onConflict } : undefined);
+        .upsert([rowWithCouple], resolvedConflict ? { onConflict: resolvedConflict } : undefined);
       return !error;
     }
     let q = supabase.from(op.table).delete();

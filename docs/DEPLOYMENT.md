@@ -18,6 +18,7 @@ Ejecuta los scripts SQL en el **SQL Editor** de tu proyecto de Supabase en el si
 8. `supabase/migrations/20261202_indexes_and_push_tokens.sql` (limpieza de índices redundantes e índices de consulta).
 9. `supabase/migrations/20261209_security_and_push_fixes.sql` (RLS acotado en `couple_states`, deduplicación de políticas en `kmrg-media`, deduplicación en `push_log` para cartas del mismo día y warnings en trigger).
 10. `supabase/migrations/20261209_couple_pairing_auth.sql` (tabla `couple_links` y funciones RPC para conectar las dos cuentas con código `KMRG-XXXX` sin perder datos).
+11. `supabase/migrations/20261209_multi_couple_isolation.sql` (aislamiento multi-pareja por `couple_id` vía RLS y migración automática de todos los datos existentes al código maestro `KMRG-8426`).
 
 ### Configurar Confirmación por Enlace en Supabase Auth
 Para que el correo de confirmación abra KMRG directamente en lugar de `localhost:3000`:

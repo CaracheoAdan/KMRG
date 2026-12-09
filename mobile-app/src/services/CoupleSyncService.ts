@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../config/supabase';
+import { getCurrentCoupleId } from './SupabaseAuthService';
 import {
   DominoState,
   DrawGuessState,
@@ -1238,14 +1239,16 @@ async function saveAndBroadcastState<T>(
       return cleanState as T;
     }
     if (coupleStatesTableAvailable !== false) {
+      const coupleId = await getCurrentCoupleId();
       const { error: upsertErr } = await supabase.from('couple_states').upsert(
         {
+          ...(coupleId ? { couple_id: coupleId } : {}),
           state_key: syncType,
           sender,
           payload: networkPayload,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: 'state_key' }
+        { onConflict: coupleId ? 'couple_id,state_key' : 'state_key' }
       );
       if (!upsertErr) {
         coupleStatesTableAvailable = true;
@@ -1362,14 +1365,16 @@ export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
         // Continuar con el payload encolado si no se pudo leer remoto
       }
 
+      const coupleId = await getCurrentCoupleId();
       const { error: upsertErr } = await supabase.from('couple_states').upsert(
         {
+          ...(coupleId ? { couple_id: coupleId } : {}),
           state_key: item.stateKey,
           sender: item.sender,
           payload: payloadToSend,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: 'state_key' },
+        { onConflict: coupleId ? 'couple_id,state_key' : 'state_key' },
       );
       if (!upsertErr) {
         coupleStatesTableAvailable = true;

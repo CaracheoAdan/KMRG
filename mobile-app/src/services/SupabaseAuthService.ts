@@ -373,16 +373,27 @@ export async function hasActiveSupabaseAuthSession(): Promise<boolean> {
   }
 }
 
+let cachedCoupleIdMemory: string | null = null;
+
 export async function getCachedCoupleLink(): Promise<CoupleLinkRecord | null> {
   try {
     const raw = await AsyncStorage.getItem(COUPLE_LINK_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as CoupleLinkRecord) : null;
+    const parsed = raw ? (JSON.parse(raw) as CoupleLinkRecord) : null;
+    if (parsed?.id) cachedCoupleIdMemory = parsed.id;
+    return parsed;
   } catch {
     return null;
   }
 }
 
+export async function getCurrentCoupleId(): Promise<string | null> {
+  if (cachedCoupleIdMemory) return cachedCoupleIdMemory;
+  const cached = await getCachedCoupleLink();
+  return cached?.id || null;
+}
+
 async function cacheCoupleLink(link: CoupleLinkRecord | null): Promise<void> {
+  cachedCoupleIdMemory = link?.id || null;
   try {
     if (link) {
       await AsyncStorage.setItem(COUPLE_LINK_CACHE_KEY, JSON.stringify(link));

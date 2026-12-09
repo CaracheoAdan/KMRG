@@ -14,12 +14,14 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
 interface PushTokenRow {
+  couple_id?: string | null;
   profile: string;
   token: string;
 }
 
 interface MessageRow {
   id: string;
+  couple_id?: string | null;
   sender: string;
   recipient: string;
   scheduled_date: string;
@@ -27,6 +29,7 @@ interface MessageRow {
 
 interface ImportantDateRow {
   id: string;
+  couple_id?: string | null;
   title: string;
   kind?: string;
   date: string;
@@ -35,6 +38,7 @@ interface ImportantDateRow {
 
 interface CoupleEventRow {
   id: string;
+  couple_id?: string | null;
   title: string;
   event_date: string;
   event_time: string;
@@ -94,24 +98,35 @@ Deno.serve(async (req: Request) => {
     const todayStr = getMexicoCityToday();
     const todayMonthDay = todayStr.slice(5); // MM-DD
 
-    // 1. Obtener tokens push activos por perfil
+    // 1. Obtener tokens push activos agrupados por (couple_id, profile) y por couple_id
     const { data: tokenRows, error: tokenErr } = await supabase
       .from('push_tokens')
-      .select('profile, token');
+      .select('couple_id, profile, token');
     if (tokenErr) {
       console.error('[daily-push] Error leyendo push_tokens:', tokenErr.message);
       throw new Error(`Error leyendo push_tokens: ${tokenErr.message}`);
     }
 
-    const tokensByProfile = new Map<string, string[]>();
+    const tokensByCoupleAndProfile = new Map<string, string[]>();
+    const tokensByCouple = new Map<string, Set<string>>();
     for (const row of (tokenRows ?? []) as PushTokenRow[]) {
       if (!row.token) continue;
-      const list = tokensByProfile.get(row.profile) ?? [];
+      const cid = row.couple_id || 'default';
+      const key = `${cid}:${row.profile}`;
+      const list = tokensByCoupleAndProfile.get(key) ?? [];
       list.push(row.token);
-      tokensByProfile.set(row.profile, list);
+      tokensByCoupleAndProfile.set(key, list);
+
+      const coupleSet = tokensByCouple.get(cid) ?? new Set<string>();
+      coupleSet.add(row.token);
+      tokensByCouple.set(cid, coupleSet);
     }
 
-    const allTokens = Array.from(new Set((tokenRows ?? []).map((r: PushTokenRow) => r.token)));
+    const getCoupleTokens = (coupleId?: string | null): string[] =>
+      Array.from(tokensByCouple.get(coupleId || 'default') ?? []);
+
+    const getProfileTokens = (coupleId: string | null | undefined, profile: string): string[] =>
+      tokensByCoupleAndProfile.get(`${coupleId || 'default'}:${profile}`) ?? [];
 
     const notificationsToSend: Array<{
       dedupKey: string;
@@ -124,7 +139,7 @@ Deno.serve(async (req: Request) => {
     // 2. Cartas programadas para hoy no leídas
     const { data: todayMessages, error: msgErr } = await supabase
       .from('messages')
-      .select('id, sender, recipient, scheduled_date')
+      .select('id, couple_id, sender, recipient, scheduled_date')
       .eq('scheduled_date', todayStr)
       .eq('is_read', false);
     if (msgErr) {
@@ -134,7 +149,7 @@ Deno.serve(async (req: Request) => {
     for (const msg of (todayMessages ?? []) as MessageRow[]) {
       const recipient = msg.recipient === 'Ella' ? 'Karla' : msg.recipient || 'Karla';
       const senderDisplay = msg.sender === 'Karla' ? 'Karlita' : msg.sender || 'Javier';
-      const targetTokens = tokensByProfile.get(recipient) ?? [];
+      const targetTokens = getProfileTokens(msg.couple_id, recipient);
 
       if (targetTokens.length > 0) {
         notificationsToSend.push({
@@ -150,7 +165,7 @@ Deno.serve(async (req: Request) => {
     // 3. Fechas importantes (aniversarios, mesiversarios, cumpleaños, etc.)
     const { data: importantDates, error: datesErr } = await supabase
       .from('important_dates')
-      .select('id, title, kind, date, recurring_yearly');
+      .select('id, couple_id, title, kind, date, recurring_yearly');
     if (datesErr) {
       console.warn('[daily-push] Error leyendo important_dates:', datesErr.message);
     }
@@ -166,7 +181,8 @@ Deno.serve(async (req: Request) => {
           ? itemDateStr.slice(5) === todayMonthDay
           : itemDateStr === todayStr;
 
-      if (matchesToday && allTokens.length > 0) {
+      const coupleTokens = getCoupleTokens(item.couple_id);
+      if (matchesToday && coupleTokens.length > 0) {
         const icon =
           item.kind === 'birthday'
             ? '🎂'
@@ -177,7 +193,7 @@ Deno.serve(async (req: Request) => {
             : '🎉';
         notificationsToSend.push({
           dedupKey: `important_date:${item.id}:${todayStr}`,
-          to: allTokens,
+          to: coupleTokens,
           title: `${icon} ¡Hoy es un día especial!`,
           body: `Hoy celebramos: ${item.title} 💖`,
           data: { type: 'important_date', importantDateId: item.id, date: todayStr },
@@ -188,18 +204,19 @@ Deno.serve(async (req: Request) => {
     // 4. Eventos del calendario compartido para hoy
     const { data: coupleEvents, error: eventsErr } = await supabase
       .from('couple_events')
-      .select('id, title, event_date, event_time')
+      .select('id, couple_id, title, event_date, event_time')
       .eq('event_date', todayStr);
     if (eventsErr) {
       console.warn('[daily-push] Error leyendo couple_events:', eventsErr.message);
     }
 
     for (const ev of (coupleEvents ?? []) as CoupleEventRow[]) {
-      if (allTokens.length > 0) {
+      const coupleTokens = getCoupleTokens(ev.couple_id);
+      if (coupleTokens.length > 0) {
         const timePart = ev.event_time ? ` a las ${ev.event_time}` : '';
         notificationsToSend.push({
           dedupKey: `couple_event:${ev.id}:${todayStr}`,
-          to: allTokens,
+          to: coupleTokens,
           title: '📅 Cita en nuestro calendario hoy',
           body: `${ev.title}${timePart} ✨`,
           data: { type: 'couple_event', eventId: ev.id, date: todayStr },
@@ -210,21 +227,22 @@ Deno.serve(async (req: Request) => {
     // 5. "Un día como hoy" (aniversario anual de recuerdos/fotos en milestones)
     const { data: milestones, error: milestonesErr } = await supabase
       .from('milestones')
-      .select('id, title, date');
+      .select('id, couple_id, title, date');
     if (milestonesErr) {
       console.warn('[daily-push] Error leyendo milestones:', milestonesErr.message);
     }
 
     const currentYear = Number(todayStr.slice(0, 4));
-    for (const m of (milestones ?? []) as Array<{ id: string; title: string; date: string }>) {
+    for (const m of (milestones ?? []) as Array<{ id: string; couple_id?: string | null; title: string; date: string }>) {
       const mDate = String(m.date || '');
       const mYear = Number(mDate.slice(0, 4));
-      if (mDate.slice(5) === todayMonthDay && mYear > 0 && mYear < currentYear && allTokens.length > 0) {
+      const coupleTokens = getCoupleTokens(m.couple_id);
+      if (mDate.slice(5) === todayMonthDay && mYear > 0 && mYear < currentYear && coupleTokens.length > 0) {
         const yearsAgo = currentYear - mYear;
         const yearsLabel = yearsAgo === 1 ? 'Hace 1 año' : `Hace ${yearsAgo} años`;
         notificationsToSend.push({
           dedupKey: `on_this_day:${m.id}:${todayStr}`,
-          to: allTokens,
+          to: coupleTokens,
           title: `⏳ Un día como hoy (${yearsLabel})`,
           body: `Recuerdo guardado: ${m.title} 💖`,
           data: { type: 'on_this_day', milestoneId: m.id, date: mDate },
