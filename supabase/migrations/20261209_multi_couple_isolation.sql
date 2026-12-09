@@ -17,23 +17,11 @@ ON CONFLICT (invite_code) DO NOTHING;
 
 -- 1b. Garantizar que exista `couple_states` si aún no se había creado en este proyecto
 CREATE TABLE IF NOT EXISTS public.couple_states (
-    state_key VARCHAR(120) NOT NULL,
+    state_key VARCHAR(120) PRIMARY KEY,
     sender VARCHAR(100) NOT NULL,
     payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_publication_tables
-    WHERE pubname = 'supabase_realtime'
-      AND schemaname = 'public'
-      AND tablename = 'couple_states'
-  ) THEN
-    ALTER PUBLICATION supabase_realtime ADD TABLE public.couple_states;
-  END IF;
-END $$;
 
 -- 2. Función helper que devuelve el `couple_id` del usuario autenticado actual
 CREATE OR REPLACE FUNCTION public.current_couple_id()
@@ -85,10 +73,18 @@ END $$;
 -- 4. Actualizar claves primarias / únicas a claves compuestas por `couple_id` (con guardas IF EXISTS)
 DO $$
 BEGIN
-  -- couple_states: (couple_id, state_key)
+  -- couple_states: (couple_id, state_key) + Realtime
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'couple_states') THEN
     ALTER TABLE public.couple_states DROP CONSTRAINT IF EXISTS couple_states_pkey;
     ALTER TABLE public.couple_states ADD CONSTRAINT couple_states_pkey PRIMARY KEY (couple_id, state_key);
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = 'couple_states'
+    ) THEN
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.couple_states;
+    END IF;
   END IF;
 
   -- push_tokens: (couple_id, profile)
