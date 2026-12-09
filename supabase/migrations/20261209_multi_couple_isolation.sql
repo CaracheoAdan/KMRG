@@ -15,6 +15,26 @@ INSERT INTO public.couple_links (id, invite_code, status)
 VALUES ('00000000-0000-4000-8000-000000008426', 'KMRG-8426', 'pending')
 ON CONFLICT (invite_code) DO NOTHING;
 
+-- 1b. Garantizar que exista `couple_states` si aún no se había creado en este proyecto
+CREATE TABLE IF NOT EXISTS public.couple_states (
+    state_key VARCHAR(120) NOT NULL,
+    sender VARCHAR(100) NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'couple_states'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.couple_states;
+  END IF;
+END $$;
+
 -- 2. Función helper que devuelve el `couple_id` del usuario autenticado actual
 CREATE OR REPLACE FUNCTION public.current_couple_id()
 RETURNS UUID
@@ -62,31 +82,42 @@ BEGIN
   END LOOP;
 END $$;
 
--- 4. Actualizar claves primarias / únicas a claves compuestas por `couple_id`
---    para que dos parejas distintas puedan usar la app simultáneamente sin colisiones
+-- 4. Actualizar claves primarias / únicas a claves compuestas por `couple_id` (con guardas IF EXISTS)
+DO $$
+BEGIN
+  -- couple_states: (couple_id, state_key)
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'couple_states') THEN
+    ALTER TABLE public.couple_states DROP CONSTRAINT IF EXISTS couple_states_pkey;
+    ALTER TABLE public.couple_states ADD CONSTRAINT couple_states_pkey PRIMARY KEY (couple_id, state_key);
+  END IF;
 
--- couple_states: (couple_id, state_key)
-ALTER TABLE public.couple_states DROP CONSTRAINT IF EXISTS couple_states_pkey;
-ALTER TABLE public.couple_states ADD CONSTRAINT couple_states_pkey PRIMARY KEY (couple_id, state_key);
+  -- push_tokens: (couple_id, profile)
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'push_tokens') THEN
+    ALTER TABLE public.push_tokens DROP CONSTRAINT IF EXISTS push_tokens_pkey;
+    ALTER TABLE public.push_tokens ADD CONSTRAINT push_tokens_pkey PRIMARY KEY (couple_id, profile);
+  END IF;
 
--- push_tokens: (couple_id, profile)
-ALTER TABLE public.push_tokens DROP CONSTRAINT IF EXISTS push_tokens_pkey;
-ALTER TABLE public.push_tokens ADD CONSTRAINT push_tokens_pkey PRIMARY KEY (couple_id, profile);
+  -- daily_answers: (couple_id, question_date, profile)
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'daily_answers') THEN
+    ALTER TABLE public.daily_answers DROP CONSTRAINT IF EXISTS daily_answers_question_date_profile_key;
+    ALTER TABLE public.daily_answers DROP CONSTRAINT IF EXISTS daily_answers_couple_date_profile_key;
+    ALTER TABLE public.daily_answers ADD CONSTRAINT daily_answers_couple_date_profile_key UNIQUE (couple_id, question_date, profile);
+  END IF;
 
--- daily_answers: (couple_id, question_date, profile)
-ALTER TABLE public.daily_answers DROP CONSTRAINT IF EXISTS daily_answers_question_date_profile_key;
-ALTER TABLE public.daily_answers DROP CONSTRAINT IF EXISTS daily_answers_couple_date_profile_key;
-ALTER TABLE public.daily_answers ADD CONSTRAINT daily_answers_couple_date_profile_key UNIQUE (couple_id, question_date, profile);
+  -- gratitude_entries: (couple_id, entry_date, profile)
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'gratitude_entries') THEN
+    ALTER TABLE public.gratitude_entries DROP CONSTRAINT IF EXISTS gratitude_entries_entry_date_profile_key;
+    ALTER TABLE public.gratitude_entries DROP CONSTRAINT IF EXISTS gratitude_entries_couple_date_profile_key;
+    ALTER TABLE public.gratitude_entries ADD CONSTRAINT gratitude_entries_couple_date_profile_key UNIQUE (couple_id, entry_date, profile);
+  END IF;
 
--- gratitude_entries: (couple_id, entry_date, profile)
-ALTER TABLE public.gratitude_entries DROP CONSTRAINT IF EXISTS gratitude_entries_entry_date_profile_key;
-ALTER TABLE public.gratitude_entries DROP CONSTRAINT IF EXISTS gratitude_entries_couple_date_profile_key;
-ALTER TABLE public.gratitude_entries ADD CONSTRAINT gratitude_entries_couple_date_profile_key UNIQUE (couple_id, entry_date, profile);
-
--- quiz_attempts: (couple_id, question_id, profile)
-ALTER TABLE public.quiz_attempts DROP CONSTRAINT IF EXISTS quiz_attempts_question_id_profile_key;
-ALTER TABLE public.quiz_attempts DROP CONSTRAINT IF EXISTS quiz_attempts_couple_question_profile_key;
-ALTER TABLE public.quiz_attempts ADD CONSTRAINT quiz_attempts_couple_question_profile_key UNIQUE (couple_id, question_id, profile);
+  -- quiz_attempts: (couple_id, question_id, profile)
+  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'quiz_attempts') THEN
+    ALTER TABLE public.quiz_attempts DROP CONSTRAINT IF EXISTS quiz_attempts_question_id_profile_key;
+    ALTER TABLE public.quiz_attempts DROP CONSTRAINT IF EXISTS quiz_attempts_couple_question_profile_key;
+    ALTER TABLE public.quiz_attempts ADD CONSTRAINT quiz_attempts_couple_question_profile_key UNIQUE (couple_id, question_id, profile);
+  END IF;
+END $$;
 
 -- 5. Aislamiento estricto por pareja vía RLS en todas las tablas de datos
 DO $$
