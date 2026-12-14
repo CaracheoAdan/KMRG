@@ -167,11 +167,38 @@ function randomBytes(length: number): Uint8Array {
     g.crypto.getRandomValues(out);
     return out;
   }
-  // Fallback seguro para entornos sin WebCrypto (ej. entornos antiguos)
-  let seed = Date.now() ^ Math.floor(Math.random() * 0xffffffff);
-  for (let i = 0; i < length; i++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    out[i] = ((seed >>> 16) ^ Math.floor(Math.random() * 256)) & 0xff;
+
+  // Intentar expo-crypto si está disponible en entorno React Native
+  try {
+    const expoCrypto = require('expo-crypto') as { getRandomBytes?: (n: number) => Uint8Array };
+    if (expoCrypto && typeof expoCrypto.getRandomBytes === 'function') {
+      return expoCrypto.getRandomBytes(length);
+    }
+  } catch {
+    // Continuar al siguiente proveedor CSPRNG
+  }
+
+  // Intentar Node.js crypto.randomBytes (entorno tests / SSR)
+  try {
+    const nodeCrypto = require('crypto') as { randomBytes?: (n: number) => Uint8Array };
+    if (nodeCrypto && typeof nodeCrypto.randomBytes === 'function') {
+      return new Uint8Array(nodeCrypto.randomBytes(length));
+    }
+  } catch {
+    // Continuar
+  }
+
+  // Fallback de emergencia mezclado con SHA-256 (sin estado lineal predecible)
+  let counter = 0;
+  let offset = 0;
+  while (offset < length) {
+    const entropy = utf8ToBytes(
+      `${Date.now()}:${Math.random()}:${Math.random()}:${counter++}:${typeof performance !== 'undefined' ? performance.now() : 0}`,
+    );
+    const block = sha256(entropy);
+    const take = Math.min(block.length, length - offset);
+    out.set(block.subarray(0, take), offset);
+    offset += take;
   }
   return out;
 }
@@ -405,6 +432,10 @@ export function decryptBackupEnvelope(
   const nonce = hexToBytes(envelope.nonce);
   const ciphertext = base64ToBytes(envelope.ciphertext);
   const expectedMac = hexToBytes(envelope.mac);
+
+  if (salt.length !== 16 || nonce.length !== 16 || expectedMac.length !== 32) {
+    throw new Error('Los metadatos criptográficos del respaldo son inválidos.');
+  }
 
   const keys = pbkdf2Sha256(utf8ToBytes(cleanPass), salt, envelope.iterations, 64);
   const encKey = keys.slice(0, 32);

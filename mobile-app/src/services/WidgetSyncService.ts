@@ -5,6 +5,7 @@ import { requestWidgetUpdate } from 'react-native-android-widget';
 import { KmrgWidgetData, DEFAULT_WIDGET_DATA } from '../widgets/types';
 import { KmrgCoupleWidget } from '../widgets/KmrgCoupleWidget';
 import { KmrgMiniWidget } from '../widgets/KmrgMiniWidget';
+import { storageMutex } from '../utils/asyncMutex';
 
 const STORAGE_KEY = '@kmrg_widget_data';
 
@@ -12,8 +13,11 @@ export async function getStoredWidgetData(): Promise<KmrgWidgetData> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_WIDGET_DATA;
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_WIDGET_DATA, ...parsed };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return DEFAULT_WIDGET_DATA;
+    }
+    return { ...DEFAULT_WIDGET_DATA, ...(parsed as Partial<KmrgWidgetData>) };
   } catch {
     return DEFAULT_WIDGET_DATA;
   }
@@ -22,17 +26,20 @@ export async function getStoredWidgetData(): Promise<KmrgWidgetData> {
 export async function syncWidgetData(
   partial: Partial<KmrgWidgetData>
 ): Promise<KmrgWidgetData> {
-  const current = await getStoredWidgetData();
-  const next: KmrgWidgetData = {
-    ...current,
-    ...partial,
-  };
+  const next = await storageMutex.run(STORAGE_KEY, async () => {
+    const current = await getStoredWidgetData();
+    const merged: KmrgWidgetData = {
+      ...current,
+      ...partial,
+    };
 
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Continuar si falla almacenamiento
-  }
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Continuar si falla almacenamiento
+    }
+    return merged;
+  });
 
   // Solo Android soporta widgets nativos a través de esta librería
   if (Platform.OS === 'android') {

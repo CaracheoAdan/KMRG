@@ -45,39 +45,48 @@ DROP POLICY IF EXISTS "KMRG escritura de cartas por pareja autenticada" ON publi
 DROP POLICY IF EXISTS "KMRG actualizacion de cartas por pareja autenticada" ON public.messages;
 DROP POLICY IF EXISTS "KMRG eliminacion de cartas por remitente" ON public.messages;
 
--- SELECT: solo cartas cuya fecha ya llegó (hora CDMX), o cartas escritas por el usuario autenticado
+-- SELECT: solo cartas de la propia pareja cuya fecha ya llegó (hora CDMX), o cartas escritas por el usuario autenticado
 CREATE POLICY "KMRG lectura segura de cartas presentes y propias"
   ON public.messages
   FOR SELECT
+  TO authenticated
   USING (
     public.is_kmrg_partner()
+    AND couple_id = public.current_couple_id()
     AND (
       scheduled_date <= (NOW() AT TIME ZONE 'America/Mexico_City')::date
-      OR public.normalize_kmrg_profile(sender) = public.current_kmrg_profile()
+      OR public.normalize_kmrg_profile(sender) = COALESCE(public.current_couple_role(), public.current_kmrg_profile())
     )
   );
 
--- INSERT: solo la pareja autenticada y firmando con su propio perfil
+-- INSERT: solo la pareja autenticada dentro de su couple_id y firmando con su propio perfil
 CREATE POLICY "KMRG escritura de cartas por pareja autenticada"
   ON public.messages
   FOR INSERT
+  TO authenticated
   WITH CHECK (
     public.is_kmrg_partner()
-    AND public.normalize_kmrg_profile(sender) = public.current_kmrg_profile()
+    AND couple_id = public.current_couple_id()
+    AND public.normalize_kmrg_profile(sender) = COALESCE(public.current_couple_role(), public.current_kmrg_profile())
   );
 
--- UPDATE: remitente puede editar sus cartas; destinatario solo cartas ya desbloqueadas
+-- UPDATE: remitente puede editar sus cartas; destinatario solo cartas ya desbloqueadas de su pareja
 CREATE POLICY "KMRG actualizacion de cartas por pareja autenticada"
   ON public.messages
   FOR UPDATE
+  TO authenticated
   USING (
     public.is_kmrg_partner()
+    AND couple_id = public.current_couple_id()
     AND (
-      public.normalize_kmrg_profile(sender) = public.current_kmrg_profile()
+      public.normalize_kmrg_profile(sender) = COALESCE(public.current_couple_role(), public.current_kmrg_profile())
       OR scheduled_date <= (NOW() AT TIME ZONE 'America/Mexico_City')::date
     )
   )
-  WITH CHECK (public.is_kmrg_partner());
+  WITH CHECK (
+    public.is_kmrg_partner()
+    AND couple_id = public.current_couple_id()
+  );
 
 -- Trigger de protección de columnas: impide que el destinatario altere campos distintos de `is_read`
 CREATE OR REPLACE FUNCTION public.enforce_message_recipient_read_only()
@@ -88,13 +97,14 @@ AS $$
 DECLARE
   actor TEXT;
 BEGIN
-  actor := public.current_kmrg_profile();
+  actor := COALESCE(public.current_couple_role(), public.current_kmrg_profile());
   IF actor IS NOT NULL AND public.normalize_kmrg_profile(OLD.sender) <> actor THEN
     IF NEW.content IS DISTINCT FROM OLD.content
        OR NEW.sender IS DISTINCT FROM OLD.sender
        OR NEW.recipient IS DISTINCT FROM OLD.recipient
        OR NEW.scheduled_date IS DISTINCT FROM OLD.scheduled_date
        OR NEW.theme_color IS DISTINCT FROM OLD.theme_color
+       OR NEW.couple_id IS DISTINCT FROM OLD.couple_id
     THEN
       RAISE EXCEPTION 'El destinatario solo puede actualizar el estado de lectura (is_read) de la carta.';
     END IF;
@@ -109,11 +119,13 @@ CREATE TRIGGER trg_enforce_message_recipient_read_only
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_message_recipient_read_only();
 
--- DELETE: únicamente el remitente puede borrar una carta que escribió
+-- DELETE: únicamente el remitente puede borrar una carta que escribió dentro de su pareja
 CREATE POLICY "KMRG eliminacion de cartas por remitente"
   ON public.messages
   FOR DELETE
+  TO authenticated
   USING (
     public.is_kmrg_partner()
-    AND public.normalize_kmrg_profile(sender) = public.current_kmrg_profile()
+    AND couple_id = public.current_couple_id()
+    AND public.normalize_kmrg_profile(sender) = COALESCE(public.current_couple_role(), public.current_kmrg_profile())
   );

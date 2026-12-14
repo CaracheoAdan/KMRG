@@ -45,6 +45,7 @@ import { GameButton } from './common/GameButton';
 import { GAMES_THEME, triggerGameHaptic } from '../../theme/gamesTheme';
 import { playGameSound } from '../../services/gameSoundService';
 import { supabase } from '../../config/supabase';
+import { getCurrentCoupleId, isSupabaseAuthEnabled } from '../../services/SupabaseAuthService';
 import { addLocalMilestone, toLocalDateString } from '../../services/StorageService';
 import { createSupabaseMilestone } from '../../services/SupabaseService';
 import { SupabaseMediaService } from '../../services/SupabaseMediaService';
@@ -296,68 +297,83 @@ export const DrawGuessArena: React.FC<DrawGuessArenaProps> = ({
   latestGameStateRef.current = gameState;
 
   useEffect(() => {
-    const channel = supabase.channel('kmrg-drawguess-live-v3', {
-      config: { broadcast: { ack: false, self: false } },
-    });
+    let disposed = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
 
-    channel
-      .on('broadcast', { event: 'stroke_batch' }, ({ payload }: { payload: any }) => {
-        if (!isMeDrawer && payload) {
-          const { strokeId, color, strokeWidth, points, isEraser: isE, isFill } = payload;
-          setLocalStrokes((prev) => {
-            const idx = prev.findIndex((s) => s.id === strokeId);
-            if (idx >= 0) {
-              const updated = [...prev];
-              updated[idx] = { ...updated[idx], points };
-              return updated;
-            }
-            return [
-              ...prev,
-              { id: strokeId, color, strokeWidth, points, isEraser: isE, isFill },
-            ];
-          });
-        }
-      })
-      .on('broadcast', { event: 'stroke_undo' }, () => {
-        if (!isMeDrawer) {
-          setLocalStrokes((prev) => prev.slice(0, -1));
-        }
-      })
-      .on('broadcast', { event: 'stroke_clear' }, () => {
-        if (!isMeDrawer) {
-          setLocalStrokes([]);
-        }
-      })
-      .on('broadcast', { event: 'stroke_bucket' }, ({ payload }: { payload: any }) => {
-        if (!isMeDrawer && payload?.color) {
-          setLocalStrokes((prev) => [
-            ...prev,
-            { id: `fill_${Date.now()}`, color: payload.color, strokeWidth: 0, points: [], isFill: true },
-          ]);
-        }
-      })
-      .on('broadcast', { event: 'reaction' }, ({ payload }: { payload: any }) => {
-        if (payload?.emoji) {
-          spawnFloatingReaction(payload.emoji);
-        }
-      })
-      .subscribe((status: any) => {
-        if (status === 'SUBSCRIBED') {
-          isChannelSubscribedRef.current = true;
-        } else {
-          isChannelSubscribedRef.current = false;
-        }
+    void (async () => {
+      const coupleId = await getCurrentCoupleId();
+      if (disposed) return;
+      if (isSupabaseAuthEnabled() && !coupleId) return;
+      const topic = coupleId ? `kmrg-drawguess-live-v3:${coupleId}` : 'kmrg-drawguess-live-v3';
+
+      const ch = supabase.channel(topic, {
+        config: { broadcast: { ack: false, self: false } },
       });
 
-    channelRef.current = channel;
+      ch
+        .on('broadcast', { event: 'stroke_batch' }, ({ payload }: { payload: any }) => {
+          if (!isMeDrawer && payload) {
+            const { strokeId, color, strokeWidth, points, isEraser: isE, isFill } = payload;
+            setLocalStrokes((prev) => {
+              const idx = prev.findIndex((s) => s.id === strokeId);
+              if (idx >= 0) {
+                const updated = [...prev];
+                updated[idx] = { ...updated[idx], points };
+                return updated;
+              }
+              return [
+                ...prev,
+                { id: strokeId, color, strokeWidth, points, isEraser: isE, isFill },
+              ];
+            });
+          }
+        })
+        .on('broadcast', { event: 'stroke_undo' }, () => {
+          if (!isMeDrawer) {
+            setLocalStrokes((prev) => prev.slice(0, -1));
+          }
+        })
+        .on('broadcast', { event: 'stroke_clear' }, () => {
+          if (!isMeDrawer) {
+            setLocalStrokes([]);
+          }
+        })
+        .on('broadcast', { event: 'stroke_bucket' }, ({ payload }: { payload: any }) => {
+          if (!isMeDrawer && payload?.color) {
+            setLocalStrokes((prev) => [
+              ...prev,
+              { id: `fill_${Date.now()}`, color: payload.color, strokeWidth: 0, points: [], isFill: true },
+            ]);
+          }
+        })
+        .on('broadcast', { event: 'reaction' }, ({ payload }: { payload: any }) => {
+          if (payload?.emoji) {
+            spawnFloatingReaction(payload.emoji);
+          }
+        })
+        .subscribe((status: string) => {
+          if (status === 'SUBSCRIBED') {
+            isChannelSubscribedRef.current = true;
+          } else {
+            isChannelSubscribedRef.current = false;
+          }
+        });
+
+      channel = ch;
+      channelRef.current = ch;
+    })();
 
     return () => {
+      disposed = true;
       isChannelSubscribedRef.current = false;
+      channelRef.current = null;
       if (strokeSyncTimerRef.current) {
         clearTimeout(strokeSyncTimerRef.current);
         strokeSyncTimerRef.current = null;
       }
-      void supabase.removeChannel(channel);
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, [isMeDrawer, spawnFloatingReaction]);
 

@@ -1,22 +1,31 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import { PartnerProfileInfo, UserProfile } from '../types';
+import { supabase } from '../config/supabase';
 import {
   getCurrentProfile,
   setCurrentProfile as persistProfile,
   resetCurrentProfile as clearProfile,
 } from '../services/StorageService';
-import { getHomeState, saveHomeState } from '../services/CoupleSyncService';
+import { getHomeState, resetSyncTransportState, saveHomeState } from '../services/CoupleSyncService';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
 import {
   subscribeRealtimeCoupleStates,
   subscribeRealtimeInteractions,
+  teardownRealtimeHub,
 } from '../services/RealtimeHub';
 import {
+  clearCachedCoupleIdMemory,
   hasActiveSupabaseAuthSession,
   isSupabaseAuthEnabled,
   signOutCoupleSupabaseAuth,
 } from '../services/SupabaseAuthService';
+import { unregisterPushToken } from '../services/feature/pushTokenService';
+import { resetFeatureStoreMemoryCache } from '../services/feature/featureStore';
+import { syncWidgetData } from '../services/WidgetSyncService';
+import { DEFAULT_WIDGET_DATA } from '../widgets/types';
+import { APP_LOCK_ENABLED_KEY, APP_LOCK_GRACE_KEY } from '../services/feature/appLockService';
 
 const PARTNER_PROFILES_STORAGE_KEY = '@kmrg_partner_profiles_v1';
 
@@ -154,9 +163,20 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     });
 
+    const authSub = isSupabaseAuthEnabled()
+      ? supabase.auth.onAuthStateChange((event) => {
+          if (event === 'SIGNED_OUT') {
+            clearCachedCoupleIdMemory();
+            teardownRealtimeHub();
+            setProfileState(null);
+          }
+        })
+      : null;
+
     return () => {
       unsubInteractions();
       unsubCoupleStates();
+      authSub?.data?.subscription?.unsubscribe();
     };
   }, [loadPartnerProfiles]);
 
@@ -166,12 +186,56 @@ export const ProfileProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const logout = useCallback(async () => {
+    const activeProfile = profile;
+    // 1. Revocar token push en BD mientras el JWT aún es válido
+    try {
+      await unregisterPushToken(activeProfile);
+    } catch {
+      // Continuar logout
+    }
+
+    // 2. Desconectar Realtime y cerrar sesión Auth
+    teardownRealtimeHub();
     if (isSupabaseAuthEnabled()) {
       await signOutCoupleSupabaseAuth();
     }
+    clearCachedCoupleIdMemory();
+
+    // 3. Cancelar notificaciones locales programadas
+    try {
+      if (typeof Notifications.cancelAllScheduledNotificationsAsync === 'function') {
+        await Notifications.cancelAllScheduledNotificationsAsync();
+      }
+    } catch {
+      // Ignorar en entornos sin soporte nativo
+    }
+
+    // 4. Purgar cachés locales y colas offline de la pareja anterior (preservando solo ajustes de bloqueo)
+    try {
+      const allKeys = await AsyncStorage.getAllKeys();
+      const preservedKeys = new Set<string>([APP_LOCK_ENABLED_KEY, APP_LOCK_GRACE_KEY]);
+      const keysToRemove = allKeys.filter(
+        (k) => (k.startsWith('@kmrg') || k.startsWith('kmrg')) && !preservedKeys.has(k),
+      );
+      if (keysToRemove.length > 0) {
+        await AsyncStorage.multiRemove(keysToRemove);
+      }
+    } catch {
+      // Continuar limpieza
+    }
+
+    // 5. Resetear cachés en memoria, widget Android y estado React
+    resetSyncTransportState();
+    resetFeatureStoreMemoryCache();
+    try {
+      await syncWidgetData(DEFAULT_WIDGET_DATA);
+    } catch {
+      // Ignorar si no hay widget
+    }
     await clearProfile();
+    setPartnerProfiles(DEFAULT_PARTNER_PROFILES);
     setProfileState(null);
-  }, []);
+  }, [profile]);
 
   const getDisplayName = useCallback(
     (role?: UserProfile | null): string => {

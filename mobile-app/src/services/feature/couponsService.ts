@@ -180,6 +180,13 @@ export async function redeemCoupon(
   }
   if (!target) return null;
 
+  if (target.recipient !== redeemerProfile) {
+    throw new Error('Solo el destinatario del vale puede canjearlo.');
+  }
+  if (target.is_redeemed) {
+    return target;
+  }
+
   const nowIso = new Date().toISOString();
   const updated: LoveCoupon = {
     ...target,

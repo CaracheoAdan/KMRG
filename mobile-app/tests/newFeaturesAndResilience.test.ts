@@ -9,8 +9,14 @@ import {
 import {
   formatCoupleInviteCode,
   isSupabaseAuthEnabled,
+  isValidAuthCallbackUrl,
   resolveCoupleRole,
 } from '../src/services/SupabaseAuthService';
+import {
+  detectSongProvider,
+  isValidSongUrl,
+} from '../src/services/feature/songPreviewService';
+import { KeyedAsyncMutex } from '../src/utils/asyncMutex';
 import {
   enqueueSyncMutation,
   flushSyncOutbox,
@@ -423,5 +429,34 @@ describe('Nuevas funcionalidades, seguridad y resiliencia offline', () => {
         process.env.EXPO_PUBLIC_ENABLE_SUPABASE_AUTH = prev;
       }
     }
+    // Validación estricta de callback PKCE y códigos largos de alta entropía
+    assert.equal(formatCoupleInviteCode('kmrgab12cd34'), 'KMRG-AB12CD34');
+    assert.equal(isValidAuthCallbackUrl('kmrg://auth-callback?code=abc123'), true);
+    assert.equal(isValidAuthCallbackUrl('https://evil.example/auth-callback?code=abc123'), false);
+    assert.equal(isValidAuthCallbackUrl('javascript:alert(1)//auth-callback'), false);
+  });
+
+  it('Seguridad de URLs de canciones y KeyedAsyncMutex contra condiciones de carrera', async () => {
+    // Hostname estricto HTTPS (evita spoofing por query string o http://)
+    assert.equal(isValidSongUrl('https://open.spotify.com/track/123'), true);
+    assert.equal(isValidSongUrl('http://open.spotify.com/track/123'), false);
+    assert.equal(isValidSongUrl('javascript:alert(1)'), false);
+    assert.equal(detectSongProvider('https://open.spotify.com/track/123'), 'spotify');
+    assert.equal(detectSongProvider('https://evil.example/phish?ref=spotify.com'), 'other');
+    assert.equal(detectSongProvider('https://youtu.be/dQw4w9WgXcQ'), 'youtube');
+
+    // Mutex serializa mutaciones concurrentes sobre la misma clave sin perder actualizaciones
+    const mutex = new KeyedAsyncMutex();
+    let counter = 0;
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        mutex.run('same-key', async () => {
+          const snapshot = counter;
+          await new Promise((r) => setTimeout(r, 2));
+          counter = snapshot + 1;
+        }),
+      ),
+    );
+    assert.equal(counter, 10);
   });
 });

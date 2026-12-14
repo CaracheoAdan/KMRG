@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { UserProfile } from '../types';
+import { storageMutex } from '../utils/asyncMutex';
 
 export const SYNC_OUTBOX_STORAGE_KEY = '@kmrg_sync_outbox_v1';
 
@@ -81,38 +82,42 @@ export async function enqueueSyncMutation(
   sender: UserProfile,
   payload: Record<string, unknown>,
 ): Promise<OutboxMutationItem> {
-  const queue = await getSyncOutbox();
-  const existingIdx = queue.findIndex((item) => item.stateKey === stateKey);
-  const prevRev = existingIdx >= 0 ? queue[existingIdx].revision : 0;
+  return storageMutex.run(SYNC_OUTBOX_STORAGE_KEY, async () => {
+    const queue = await getSyncOutbox();
+    const existingIdx = queue.findIndex((item) => item.stateKey === stateKey);
+    const prevRev = existingIdx >= 0 ? queue[existingIdx].revision : 0;
 
-  const entry: OutboxMutationItem = {
-    stateKey,
-    sender,
-    payload,
-    enqueuedAt: new Date().toISOString(),
-    revision: prevRev + 1,
-    attempts: existingIdx >= 0 ? queue[existingIdx].attempts : 0,
-  };
+    const entry: OutboxMutationItem = {
+      stateKey,
+      sender,
+      payload,
+      enqueuedAt: new Date().toISOString(),
+      revision: prevRev + 1,
+      attempts: existingIdx >= 0 ? queue[existingIdx].attempts : 0,
+    };
 
-  if (existingIdx >= 0) {
-    queue[existingIdx] = entry;
-  } else {
-    queue.push(entry);
-  }
+    if (existingIdx >= 0) {
+      queue[existingIdx] = entry;
+    } else {
+      queue.push(entry);
+    }
 
-  await persistSyncOutbox(queue);
-  return entry;
+    await persistSyncOutbox(queue);
+    return entry;
+  });
 }
 
 /**
  * Elimina un `stateKey` de la cola (útil cuando una escritura posterior en línea tuvo éxito).
  */
 export async function removeSyncMutation(stateKey: string): Promise<void> {
-  const queue = await getSyncOutbox();
-  const filtered = queue.filter((item) => item.stateKey !== stateKey);
-  if (filtered.length !== queue.length) {
-    await persistSyncOutbox(filtered);
-  }
+  await storageMutex.run(SYNC_OUTBOX_STORAGE_KEY, async () => {
+    const queue = await getSyncOutbox();
+    const filtered = queue.filter((item) => item.stateKey !== stateKey);
+    if (filtered.length !== queue.length) {
+      await persistSyncOutbox(filtered);
+    }
+  });
 }
 
 export const MAX_OUTBOX_ATTEMPTS = 12;
@@ -158,34 +163,38 @@ export async function flushSyncOutbox(
       }
     }
 
-    // Releer la cola actual por si llegaron mutaciones nuevas mientras corrían los awaits
-    const latestQueue = await getSyncOutbox();
-    const nextQueue: OutboxMutationItem[] = [];
-    const seenKeys = new Set<string>();
+    // Releer y persistir bajo mutex para no perder mutaciones encoladas durante los awaits
+    const remainingCount = await storageMutex.run(SYNC_OUTBOX_STORAGE_KEY, async () => {
+      const latestQueue = await getSyncOutbox();
+      const nextQueue: OutboxMutationItem[] = [];
+      const seenKeys = new Set<string>();
 
-    for (const current of latestQueue) {
-      const processedRev = processedRevisions.get(current.stateKey);
-      if (processedRev === undefined || current.revision > processedRev) {
-        // Mutación nueva o más reciente encolada durante el flush: conservarla intacta
-        nextQueue.push(current);
-        seenKeys.add(current.stateKey);
-      } else {
-        const failed = failedByKey.get(current.stateKey);
-        if (failed) {
-          nextQueue.push(failed);
+      for (const current of latestQueue) {
+        const processedRev = processedRevisions.get(current.stateKey);
+        if (processedRev === undefined || current.revision > processedRev) {
+          // Mutación nueva o más reciente encolada durante el flush: conservarla intacta
+          nextQueue.push(current);
           seenKeys.add(current.stateKey);
+        } else {
+          const failed = failedByKey.get(current.stateKey);
+          if (failed) {
+            nextQueue.push(failed);
+            seenKeys.add(current.stateKey);
+          }
         }
       }
-    }
 
-    for (const [key, failed] of failedByKey.entries()) {
-      if (!seenKeys.has(key)) {
-        nextQueue.push(failed);
+      for (const [key, failed] of failedByKey.entries()) {
+        if (!seenKeys.has(key)) {
+          nextQueue.push(failed);
+        }
       }
-    }
 
-    await persistSyncOutbox(nextQueue);
-    return { flushed, remaining: nextQueue.length };
+      await persistSyncOutbox(nextQueue);
+      return nextQueue.length;
+    });
+
+    return { flushed, remaining: remainingCount };
   })();
 
   try {

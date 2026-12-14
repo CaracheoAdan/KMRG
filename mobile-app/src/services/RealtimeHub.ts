@@ -1,6 +1,8 @@
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../config/supabase';
+import { getCurrentCoupleId, isSupabaseAuthEnabled } from './SupabaseAuthService';
 
-export type RealtimeTableEvent = Record<string, any>;
+export type RealtimeTableEvent = Record<string, unknown>;
 type PayloadListener = (row: RealtimeTableEvent) => void;
 type StatusListener = (status: string) => void;
 
@@ -11,10 +13,12 @@ const milestoneListeners = new Set<PayloadListener>();
 const doodleListeners = new Set<PayloadListener>();
 const statusListeners = new Set<StatusListener>();
 
-let activeChannel: any = null;
+let activeChannel: RealtimeChannel | null = null;
+let activeCoupleId: string | null = null;
 let channelStatus: string = 'CLOSED';
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
+let openingPromise: Promise<void> | null = null;
 
 function totalSubscriberCount(): number {
   return (
@@ -27,11 +31,15 @@ function totalSubscriberCount(): number {
   );
 }
 
-function dispatchToSet(listeners: Set<PayloadListener>, row: RealtimeTableEvent): void {
-  if (!row) return;
+function dispatchToSet(listeners: Set<PayloadListener>, row: unknown, expectedCoupleId: string | null): void {
+  if (!row || typeof row !== 'object') return;
+  const record = row as RealtimeTableEvent;
+  if (expectedCoupleId && typeof record.couple_id === 'string' && record.couple_id !== expectedCoupleId) {
+    return;
+  }
   listeners.forEach((cb) => {
     try {
-      cb(row);
+      cb(record);
     } catch {
       // Aislar fallos de un listener para no afectar a los demás
     }
@@ -56,7 +64,7 @@ function clearReconnectTimer(): void {
   }
 }
 
-function teardownChannel(): void {
+export function teardownRealtimeHub(): void {
   clearReconnectTimer();
   if (activeChannel) {
     try {
@@ -66,71 +74,92 @@ function teardownChannel(): void {
     }
     activeChannel = null;
   }
+  activeCoupleId = null;
   channelStatus = 'CLOSED';
+  reconnectAttempts = 0;
 }
 
 function openSharedChannel(): void {
-  if (activeChannel) return;
+  if (activeChannel || openingPromise) return;
   clearReconnectTimer();
 
-  const channel = supabase
-    .channel('kmrg-realtime-hub')
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'interactions' },
-      (payload: any) => {
-        if (payload?.new) dispatchToSet(interactionListeners, payload.new);
+  openingPromise = (async () => {
+    try {
+      const coupleId = await getCurrentCoupleId();
+      if (isSupabaseAuthEnabled() && !coupleId) {
+        // Sin coupleId autenticado no abrimos canal global
+        return;
       }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'couple_states' },
-      (payload: any) => {
-        if (payload?.new) dispatchToSet(coupleStateListeners, payload.new);
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'messages' },
-      (payload: any) => {
-        if (payload?.new) dispatchToSet(messageListeners, payload.new);
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'milestones' },
-      (payload: any) => {
-        if (payload?.new) dispatchToSet(milestoneListeners, payload.new);
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'shared_doodles' },
-      (payload: any) => {
-        if (payload?.new) dispatchToSet(doodleListeners, payload.new);
-      }
-    )
-    .subscribe((status: string) => {
-      notifyStatus(status);
-      if (status === 'SUBSCRIBED') {
-        reconnectAttempts = 0;
-        clearReconnectTimer();
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        if (totalSubscriberCount() > 0 && !reconnectTimer) {
-          const delayMs = Math.min(30000, 2500 * Math.pow(2, reconnectAttempts));
-          reconnectAttempts = Math.min(reconnectAttempts + 1, 4);
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null;
-            if (totalSubscriberCount() > 0) {
-              teardownChannel();
-              openSharedChannel();
-            }
-          }, delayMs);
-        }
-      }
-    });
+      if (totalSubscriberCount() === 0 || activeChannel) return;
 
-  activeChannel = channel;
+      const filter = coupleId ? `couple_id=eq.${coupleId}` : undefined;
+      const topic = coupleId ? `kmrg-realtime-hub:${coupleId}` : 'kmrg-realtime-hub';
+      activeCoupleId = coupleId;
+
+      const channel = supabase
+        .channel(topic)
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'interactions', ...(filter ? { filter } : {}) },
+          (payload: { new?: unknown }) => {
+            if (payload?.new) dispatchToSet(interactionListeners, payload.new, coupleId);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'couple_states', ...(filter ? { filter } : {}) },
+          (payload: { new?: unknown }) => {
+            if (payload?.new) dispatchToSet(coupleStateListeners, payload.new, coupleId);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'messages', ...(filter ? { filter } : {}) },
+          (payload: { new?: unknown }) => {
+            if (payload?.new) dispatchToSet(messageListeners, payload.new, coupleId);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'milestones', ...(filter ? { filter } : {}) },
+          (payload: { new?: unknown }) => {
+            if (payload?.new) dispatchToSet(milestoneListeners, payload.new, coupleId);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'shared_doodles', ...(filter ? { filter } : {}) },
+          (payload: { new?: unknown }) => {
+            if (payload?.new) dispatchToSet(doodleListeners, payload.new, coupleId);
+          }
+        )
+        .subscribe((status: string) => {
+          notifyStatus(status);
+          if (status === 'SUBSCRIBED') {
+            reconnectAttempts = 0;
+            clearReconnectTimer();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            if (totalSubscriberCount() > 0 && !reconnectTimer) {
+              const delayMs = Math.min(30000, 2500 * Math.pow(2, reconnectAttempts));
+              reconnectAttempts = Math.min(reconnectAttempts + 1, 4);
+              reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                if (totalSubscriberCount() > 0) {
+                  teardownRealtimeHub();
+                  openSharedChannel();
+                }
+              }, delayMs);
+            }
+          }
+        });
+
+      activeChannel = channel;
+    } catch {
+      // Ignorar fallo al abrir canal
+    } finally {
+      openingPromise = null;
+    }
+  })();
 }
 
 function addListener<T>(set: Set<T>, listener: T): () => void {
@@ -141,7 +170,7 @@ function addListener<T>(set: Set<T>, listener: T): () => void {
   return () => {
     set.delete(listener);
     if (totalSubscriberCount() === 0) {
-      teardownChannel();
+      teardownRealtimeHub();
     }
   };
 }
@@ -153,7 +182,7 @@ function addListener<T>(set: Set<T>, listener: T): () => void {
 export function ensureRealtimeHubConnected(): void {
   if (totalSubscriberCount() === 0) return;
   if (channelStatus === 'SUBSCRIBED' && activeChannel) return;
-  teardownChannel();
+  teardownRealtimeHub();
   openSharedChannel();
 }
 
@@ -185,10 +214,12 @@ export function getRealtimeHubDebugInfo(): {
   hasChannel: boolean;
   status: string;
   subscribers: number;
+  coupleId: string | null;
 } {
   return {
     hasChannel: Boolean(activeChannel),
     status: channelStatus,
     subscribers: totalSubscriberCount(),
+    coupleId: activeCoupleId,
   };
 }

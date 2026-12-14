@@ -28,6 +28,8 @@ jobs:
           BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
+          set -euo pipefail
+          umask 077
           if [ -z "$BACKUP_DATABASE_URL" ]; then
             echo "::error::BACKUP_DATABASE_URL secret is not configured."
             exit 1
@@ -38,19 +40,16 @@ jobs:
           fi
           mkdir -p backups
           TIMESTAMP=$(date -u +"%Y%m%d_%H%M%S")
-          RAW_FILE="backups/kmrg_backup_${TIMESTAMP}.sql"
-          pg_dump "$BACKUP_DATABASE_URL" \
+          ENC_FILE="backups/kmrg_backup_${TIMESTAMP}.sql.gz.enc"
+          pg_dump --dbname="$BACKUP_DATABASE_URL" \
             --no-owner \
             --no-privileges \
             --clean \
             --if-exists \
-            -f "$RAW_FILE"
-          gzip "$RAW_FILE"
-          openssl enc -aes-256-cbc -pbkdf2 -salt \
-            -in "${RAW_FILE}.gz" \
-            -out "${RAW_FILE}.gz.enc" \
-            -pass env:BACKUP_ENCRYPTION_KEY
-          rm -f "${RAW_FILE}.gz"
+            | gzip -9 \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+              -pass env:BACKUP_ENCRYPTION_KEY \
+              -out "$ENC_FILE"
 
       - name: Upload Backup Artifact (Retained 90 days)
         uses: actions/upload-artifact@v4

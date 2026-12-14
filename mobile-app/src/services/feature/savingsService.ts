@@ -87,29 +87,33 @@ export function formatCurrencyMXN(amount: number, currency = 'MXN'): string {
   }
 }
 
-function normalizeGoalRow(raw: any): SavingsGoal {
+const MAX_SAVINGS_AMOUNT = 999_999_999.99;
+
+function normalizeGoalRow(raw: unknown): SavingsGoal {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
-    id: String(raw.id),
-    title: String(raw.title || ''),
-    target_amount: Number(raw.target_amount) || 0,
-    currency: String(raw.currency || 'MXN'),
-    deadline: raw.deadline ? toLocalDateString(String(raw.deadline)) : null,
-    linked_bucket_item_id: raw.linked_bucket_item_id ? String(raw.linked_bucket_item_id) : null,
-    emoji: raw.emoji ? String(raw.emoji) : '🐷',
-    created_by: raw.created_by === 'Karla' ? 'Karla' : 'Javier',
-    completed_at: raw.completed_at ? String(raw.completed_at) : null,
-    created_at: String(raw.created_at || new Date().toISOString()),
+    id: String(obj.id ?? ''),
+    title: String(obj.title || ''),
+    target_amount: Number.isFinite(Number(obj.target_amount)) ? Number(obj.target_amount) : 0,
+    currency: String(obj.currency || 'MXN'),
+    deadline: obj.deadline ? toLocalDateString(String(obj.deadline)) : null,
+    linked_bucket_item_id: obj.linked_bucket_item_id ? String(obj.linked_bucket_item_id) : null,
+    emoji: obj.emoji ? String(obj.emoji) : '🐷',
+    created_by: obj.created_by === 'Karla' ? 'Karla' : 'Javier',
+    completed_at: obj.completed_at ? String(obj.completed_at) : null,
+    created_at: String(obj.created_at || new Date().toISOString()),
   };
 }
 
-function normalizeContributionRow(raw: any): SavingsContribution {
+function normalizeContributionRow(raw: unknown): SavingsContribution {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
-    id: String(raw.id),
-    goal_id: String(raw.goal_id),
-    profile: raw.profile === 'Karla' ? 'Karla' : 'Javier',
-    amount: Number(raw.amount) || 0,
-    note: raw.note ? String(raw.note) : null,
-    created_at: String(raw.created_at || new Date().toISOString()),
+    id: String(obj.id ?? ''),
+    goal_id: String(obj.goal_id ?? ''),
+    profile: obj.profile === 'Karla' ? 'Karla' : 'Javier',
+    amount: Number.isFinite(Number(obj.amount)) ? Number(obj.amount) : 0,
+    note: obj.note ? String(obj.note) : null,
+    created_at: String(obj.created_at || new Date().toISOString()),
   };
 }
 
@@ -219,8 +223,8 @@ export async function saveSavingsGoal(input: UpsertSavingsGoalInput): Promise<Sa
   }
 
   const targetAmount = Number(input.target_amount);
-  if (isNaN(targetAmount) || targetAmount <= 0) {
-    throw new Error('El monto objetivo debe ser mayor a 0.');
+  if (!Number.isFinite(targetAmount) || targetAmount <= 0 || targetAmount > MAX_SAVINGS_AMOUNT) {
+    throw new Error('El monto objetivo debe ser un número válido mayor a 0.');
   }
 
   const cleanEmoji = input.emoji ? sanitizeInput(input.emoji, 16) || '🐷' : '🐷';
@@ -277,10 +281,12 @@ export async function saveSavingsGoal(input: UpsertSavingsGoalInput): Promise<Sa
 }
 
 export async function deleteSavingsGoal(goalId: string): Promise<void> {
+  // En PostgreSQL `savings_contributions.goal_id` usa ON DELETE CASCADE; evitamos N+1 deleteRow en serie
   const contribs = await readCache<SavingsContribution>(CONTRIBS_TABLE);
-  const related = contribs.filter((c) => c.goal_id === goalId);
-  for (const c of related) {
-    await deleteRow(CONTRIBS_TABLE, c.id);
+  const remaining = contribs.filter((c) => c.goal_id !== goalId);
+  if (remaining.length !== contribs.length) {
+    const { writeCache } = await import('./featureStore');
+    await writeCache(CONTRIBS_TABLE, remaining);
   }
   await deleteRow(GOALS_TABLE, goalId);
 }
@@ -295,8 +301,17 @@ export async function addSavingsContribution(input: AddContributionInput): Promi
   updatedGoal: SavingsGoal | null;
 }> {
   const amount = Number(input.amount);
-  if (isNaN(amount) || amount === 0) {
+  if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > MAX_SAVINGS_AMOUNT) {
     throw new Error('Ingresa un monto válido distinto de 0.');
+  }
+  if (amount < 0) {
+    const currentContribs = await readCache<SavingsContribution>(CONTRIBS_TABLE);
+    const currentTotal = currentContribs
+      .filter((c) => c.goal_id === input.goal_id)
+      .reduce((acc, c) => acc + (Number.isFinite(Number(c.amount)) ? Number(c.amount) : 0), 0);
+    if (currentTotal + amount < -0.005) {
+      throw new Error('No puedes retirar más del saldo ahorrado en esta meta.');
+    }
   }
 
   const nowIso = new Date().toISOString();

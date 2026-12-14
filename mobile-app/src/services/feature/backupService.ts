@@ -4,7 +4,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import { UserProfile } from '../../types';
 import { toLocalDateString } from '../StorageService';
-import { APP_LOCK_ENABLED_KEY } from './appLockService';
+import { APP_LOCK_ENABLED_KEY, APP_LOCK_GRACE_KEY } from './appLockService';
+import { SYNC_OUTBOX_STORAGE_KEY } from '../SyncOutboxService';
 import { FEATURE_V2_TABLES } from './featureStore';
 import {
   decryptBackupEnvelope,
@@ -73,8 +74,26 @@ export interface BackupPreviewSummary {
   payload: KmrgBackupPayload;
 }
 
+const MAX_BACKUP_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+const NON_BACKUPABLE_EXACT_KEYS = new Set<string>([
+  APP_LOCK_ENABLED_KEY,
+  APP_LOCK_GRACE_KEY,
+  SYNC_OUTBOX_STORAGE_KEY,
+  '@kmrg_v2_pending_ops',
+  '@kmrg_couple_link_cache_v1',
+  '@kmrg_auth_lockout_until',
+  '@kmrg_auth_failed_attempts',
+  '@kmrg_pending_widget_feature',
+]);
+
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function isBackupableKmrgKey(key: string): boolean {
-  if (!key || key === APP_LOCK_ENABLED_KEY) return false;
+  if (!key || typeof key !== 'string') return false;
+  if (FORBIDDEN_OBJECT_KEYS.has(key)) return false;
+  if (NON_BACKUPABLE_EXACT_KEYS.has(key)) return false;
+  if (key.startsWith('@kmrg_partner_push_token_')) return false;
   return key.startsWith('@kmrg') || key.startsWith('kmrg');
 }
 
@@ -191,13 +210,24 @@ export async function exportBackupFile(
       encoding: FileSystemLegacy.EncodingType?.UTF8 || 'utf8',
     });
 
-    const canShare = await Sharing.isAvailableAsync();
-    if (canShare) {
-      await Sharing.shareAsync(fileUri, {
-        mimeType: 'application/json',
-        dialogTitle: encrypted ? 'Exportar respaldo cifrado de KMRG' : 'Exportar respaldo de KMRG',
-        UTI: 'public.json',
-      });
+    try {
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(fileUri, {
+          mimeType: 'application/json',
+          dialogTitle: encrypted ? 'Exportar respaldo cifrado de KMRG' : 'Exportar respaldo de KMRG',
+          UTI: 'public.json',
+        });
+      }
+    } finally {
+      // Eliminar archivo temporal en caché tras compartir para no dejar copias residuales en disco
+      if (FileSystemLegacy.cacheDirectory && fileUri.startsWith(FileSystemLegacy.cacheDirectory)) {
+        try {
+          await FileSystemLegacy.deleteAsync(fileUri, { idempotent: true });
+        } catch {
+          // Ignorar error limpiando temporal
+        }
+      }
     }
   }
 
@@ -215,50 +245,77 @@ export function parseAndValidateBackupJson(
   rawJson: string,
   fileName = 'respaldo.json'
 ): BackupPreviewSummary {
-  let parsed: any;
+  if (typeof rawJson !== 'string' || rawJson.length > MAX_BACKUP_FILE_BYTES) {
+    throw new Error('El archivo de respaldo excede el tamaño máximo permitido (15 MB).');
+  }
+  let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
   } catch {
     throw new Error('El archivo seleccionado no es un JSON válido.');
   }
 
-  if (!parsed || typeof parsed !== 'object' || parsed.app !== 'KMRG') {
+  return parseAndValidateBackupObject(parsed, fileName);
+}
+
+function parseAndValidateBackupObject(
+  parsed: unknown,
+  fileName = 'respaldo.json',
+): BackupPreviewSummary {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('El archivo no corresponde a un respaldo válido de KMRG.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.app !== 'KMRG') {
     throw new Error('El archivo no corresponde a un respaldo válido de KMRG.');
   }
 
   const rawEntries =
-    parsed.entries && typeof parsed.entries === 'object'
-      ? parsed.entries
-      : parsed.data && typeof parsed.data === 'object'
-        ? parsed.data
+    obj.entries && typeof obj.entries === 'object' && !Array.isArray(obj.entries)
+      ? (obj.entries as Record<string, unknown>)
+      : obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
+        ? (obj.data as Record<string, unknown>)
         : null;
 
   if (!rawEntries) {
     throw new Error('El respaldo no contiene datos para restaurar.');
   }
 
-  const sanitizedEntries: Record<string, string> = {};
+  const sanitizedEntries: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(rawEntries)) {
-    if (isBackupableKmrgKey(k) && v !== null && v !== undefined) {
-      sanitizedEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    if (!isBackupableKmrgKey(k) || v === null || v === undefined) continue;
+    const strVal = typeof v === 'string' ? v : JSON.stringify(v);
+    // Validar integridad mínima en cachés JSON de tablas v2 y listas principales
+    if (
+      k.startsWith('@kmrg_v2_cache_') ||
+      k === '@kmrg_messages_cache' ||
+      k === '@kmrg_milestones_cache'
+    ) {
+      try {
+        const check = JSON.parse(strVal);
+        if (!Array.isArray(check)) continue;
+      } catch {
+        continue;
+      }
     }
+    sanitizedEntries[k] = strVal;
   }
 
   const exportedAt =
-    typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString();
+    typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString();
   const profile: UserProfile | null =
-    parsed.profile === 'Javier' || parsed.profile === 'Karla' ? parsed.profile : null;
-  const version = typeof parsed.version === 'number' ? parsed.version : 1;
+    obj.profile === 'Javier' || obj.profile === 'Karla' ? obj.profile : null;
+  const version = typeof obj.version === 'number' && Number.isFinite(obj.version) ? obj.version : 1;
 
   const payload: KmrgBackupPayload = {
     app: 'KMRG',
     version,
     exportedAt,
     profile,
-    entries: sanitizedEntries,
+    entries: { ...sanitizedEntries },
   };
 
-  const counts = computeCountsFromEntries(sanitizedEntries);
+  const counts = computeCountsFromEntries(payload.entries);
   return {
     fileName,
     exportedAt,
@@ -294,10 +351,14 @@ export async function pickBackupFileForRestore(): Promise<PickedBackupResult | n
   }
 
   const asset = result.assets[0];
+  if (typeof asset.size === 'number' && asset.size > MAX_BACKUP_FILE_BYTES) {
+    throw new Error('El archivo de respaldo excede el tamaño máximo permitido (15 MB).');
+  }
   let rawJson = '';
 
-  if (Platform.OS === 'web' && (asset as any).file) {
-    rawJson = await (asset as any).file.text();
+  const webAssetFile = (asset as { file?: { text?: () => Promise<string> } }).file;
+  if (Platform.OS === 'web' && webAssetFile?.text) {
+    rawJson = await webAssetFile.text();
   } else if (FileSystemLegacy && asset.uri) {
     rawJson = await FileSystemLegacy.readAsStringAsync(asset.uri, {
       encoding: FileSystemLegacy.EncodingType?.UTF8 || 'utf8',
@@ -309,6 +370,9 @@ export async function pickBackupFileForRestore(): Promise<PickedBackupResult | n
 
   if (!rawJson) {
     throw new Error('No se pudo leer el contenido del archivo.');
+  }
+  if (rawJson.length > MAX_BACKUP_FILE_BYTES) {
+    throw new Error('El archivo de respaldo excede el tamaño máximo permitido (15 MB).');
   }
 
   const fileName = asset.name || 'kmrg-respaldo.json';
@@ -329,7 +393,7 @@ export async function pickBackupFileForRestore(): Promise<PickedBackupResult | n
 
   return {
     kind: 'ready',
-    summary: parseAndValidateBackupJson(rawJson, fileName),
+    summary: parseAndValidateBackupObject(parsed, fileName),
   };
 }
 

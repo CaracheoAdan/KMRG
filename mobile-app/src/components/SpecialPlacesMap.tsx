@@ -28,12 +28,16 @@ import {
   mergeSpecialPlaces,
   applyIncomingRealtimePlacesState,
   DEFAULT_SPECIAL_PLACES,
+  type SpecialPlacesState,
 } from '../services/CoupleSyncService';
 import { notifyPartnerPushByProfile } from '../services/NotificationService';
 import { formatDisplayDate, toLocalDateString } from '../services/StorageService';
 import { DatePickerModal } from './DatePickerModal';
 import { FONTS } from '../theme/designSystem';
-import { supabase } from '../config/supabase';
+import {
+  subscribeRealtimeCoupleStates,
+  subscribeRealtimeInteractions,
+} from '../services/RealtimeHub';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -200,30 +204,26 @@ export const SpecialPlacesMap: React.FC<Props> = ({ currentProfile, primaryColor
       }
     };
 
-    const channel = supabase
-      .channel('kmrg-places-sync')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          if (payload.new?.type === 'sync_places_state') {
-            handleIncomingPlaces(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'couple_states' },
-        (payload: any) => {
-          if (payload.new?.state_key === 'sync_places_state') {
-            handleIncomingPlaces(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .subscribe();
+    const unsubInteractions = subscribeRealtimeInteractions((row) => {
+      if (row.type === 'sync_places_state') {
+        handleIncomingPlaces(
+          row.payload as Partial<SpecialPlacesState>,
+          typeof row.sender === 'string' ? row.sender : undefined,
+        );
+      }
+    });
+    const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
+      if (row.state_key === 'sync_places_state') {
+        handleIncomingPlaces(
+          row.payload as Partial<SpecialPlacesState>,
+          typeof row.sender === 'string' ? row.sender : undefined,
+        );
+      }
+    });
 
     return () => {
-      void supabase.removeChannel(channel);
+      unsubInteractions();
+      unsubCoupleStates();
     };
   }, [loadPlaces, currentProfile]);
 

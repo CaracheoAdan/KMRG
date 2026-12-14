@@ -1040,13 +1040,17 @@ async function fetchLatestSyncedState<T>(
 
     try {
       // 1) Intentar lectura rápida de fila única en 'couple_states' (UPSERT)
+      const coupleId = await getCurrentCoupleId();
       let shouldFallbackToInteractions = coupleStatesTableAvailable === false;
       if (coupleStatesTableAvailable !== false) {
-        const { data: csData, error: csErr } = await supabase
+        let csQuery = supabase
           .from('couple_states')
           .select('payload, updated_at')
-          .eq('state_key', syncType)
-          .limit(1);
+          .eq('state_key', syncType);
+        if (coupleId) {
+          csQuery = csQuery.eq('couple_id', coupleId);
+        }
+        const { data: csData, error: csErr } = await csQuery.limit(1);
 
         if (csErr) {
           if (isMissingCoupleStatesTableError(csErr)) {
@@ -1207,11 +1211,15 @@ async function saveAndBroadcastState<T>(
     // evita que dos acciones simultáneas (ej. ambos pulsan "Flota Lista" o colocan números en Sudoku)
     // se sobrescriban entre sí en couple_states.
     if (syncType === 'sync_games_state' && merger && coupleStatesTableAvailable !== false) {
-      const { data: remoteRows, error: remoteErr } = await supabase
+      const coupleIdForRead = await getCurrentCoupleId();
+      let remoteQuery = supabase
         .from('couple_states')
         .select('payload')
-        .eq('state_key', syncType)
-        .limit(1);
+        .eq('state_key', syncType);
+      if (coupleIdForRead) {
+        remoteQuery = remoteQuery.eq('couple_id', coupleIdForRead);
+      }
+      const { data: remoteRows, error: remoteErr } = await remoteQuery.limit(1);
 
       if (!remoteErr && Array.isArray(remoteRows) && remoteRows.length > 0) {
         const remotePayload = remoteRows[0]?.payload;
@@ -1302,16 +1310,17 @@ function mergeOutboxPayloadWithRemote(
     return queuedPayload;
   }
   try {
+    // El estado remoto es `base` y la mutación local encolada es `incoming` (más reciente)
     if (stateKey === 'sync_home_state') {
       return mergeHomeStates(
-        { ...DEFAULT_HOME_STATE, ...(queuedPayload as Partial<HomeState>) },
         { ...DEFAULT_HOME_STATE, ...(remotePayload as Partial<HomeState>) },
+        { ...DEFAULT_HOME_STATE, ...(queuedPayload as Partial<HomeState>) },
       ) as unknown as Record<string, unknown>;
     }
     if (stateKey === 'sync_movies_state') {
       return mergeMoviesStates(
-        { ...DEFAULT_MOVIES_STATE, ...(queuedPayload as Partial<MoviesAndPlansState>) },
         { ...DEFAULT_MOVIES_STATE, ...(remotePayload as Partial<MoviesAndPlansState>) },
+        { ...DEFAULT_MOVIES_STATE, ...(queuedPayload as Partial<MoviesAndPlansState>) },
       ) as unknown as Record<string, unknown>;
     }
     if (stateKey === 'sync_games_state') {
@@ -1323,13 +1332,13 @@ function mergeOutboxPayloadWithRemote(
         ...DEFAULT_GAMES_STATE,
         ...(remotePayload as Partial<GamesState>),
       });
-      const merged = mergeGamesStates(normalizedQueued, normalizedRemote);
+      const merged = mergeGamesStates(normalizedRemote, normalizedQueued);
       return sealGamesPayloadForNetwork(merged);
     }
     if (stateKey === 'sync_places_state') {
       return mergeSpecialPlaces(
-        { ...DEFAULT_PLACES_STATE, ...(queuedPayload as Partial<SpecialPlacesState>) },
         { ...DEFAULT_PLACES_STATE, ...(remotePayload as Partial<SpecialPlacesState>) },
+        { ...DEFAULT_PLACES_STATE, ...(queuedPayload as Partial<SpecialPlacesState>) },
       ) as unknown as Record<string, unknown>;
     }
   } catch {
@@ -1347,12 +1356,16 @@ export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
     let payloadToSend = item.payload;
 
     if (coupleStatesTableAvailable !== false) {
+      const coupleId = await getCurrentCoupleId();
       try {
-        const { data: remoteRow, error: fetchErr } = await supabase
+        let remoteQuery = supabase
           .from('couple_states')
           .select('payload')
-          .eq('state_key', item.stateKey)
-          .maybeSingle();
+          .eq('state_key', item.stateKey);
+        if (coupleId) {
+          remoteQuery = remoteQuery.eq('couple_id', coupleId);
+        }
+        const { data: remoteRow, error: fetchErr } = await remoteQuery.maybeSingle();
 
         if (!fetchErr && remoteRow?.payload && typeof remoteRow.payload === 'object') {
           payloadToSend = mergeOutboxPayloadWithRemote(
@@ -1365,7 +1378,6 @@ export async function flushCoupleSyncOutbox(): Promise<FlushOutboxResult> {
         // Continuar con el payload encolado si no se pudo leer remoto
       }
 
-      const coupleId = await getCurrentCoupleId();
       const { error: upsertErr } = await supabase.from('couple_states').upsert(
         {
           ...(coupleId ? { couple_id: coupleId } : {}),

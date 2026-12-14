@@ -17,18 +17,22 @@ import {
 import { Ionicons } from './ui/Icon';
 import { Milestone, Message, UserProfile, TodaySongData, SpecialPlace } from '../types';
 import { MoodMascot } from './MoodMascot';
-import { calculateTimeTogether, formatDisplayDate } from '../services/StorageService';
+import {
+  calculateTimeTogether,
+  formatDisplayDate,
+  parseLetterContentAndPhoto,
+  toLocalDateString,
+} from '../services/StorageService';
 
-let PrintModule: any = null;
-let SharingModule: any = null;
-let FileSystemModule: any = null;
-let captureRef: any = null;
-
-try {
-  PrintModule = require('expo-print');
-} catch {
-  PrintModule = null;
-}
+let SharingModule: {
+  isAvailableAsync?: () => Promise<boolean>;
+  shareAsync?: (uri: string, opts?: Record<string, unknown>) => Promise<void>;
+} | null = null;
+let FileSystemModule: {
+  cacheDirectory?: string | null;
+  copyAsync?: (opts: { from: string; to: string }) => Promise<void>;
+} | null = null;
+let captureRef: ((ref: React.RefObject<View | null>, opts?: Record<string, unknown>) => Promise<string>) | null = null;
 
 try {
   SharingModule = require('expo-sharing');
@@ -138,117 +142,10 @@ export const LoveBookModal: React.FC<Props> = ({
   const windowHeight = Dimensions.get('window').height;
   const fullMosaicTileHeight = Math.max(80, Math.floor(windowHeight / Math.max(mosaicRows, 2)));
 
-  const generateCollageHtml = () => {
-    const tilesHtml = allPhotos
-      .map(
-        (p) =>
-          `<div class="tile"><img src="${p.image_url}" alt="${p.title || 'Foto'}" /></div>`
-      )
-      .join('');
-
-    const annivFormatted = anniversaryDate
-      ? formatDisplayDate(anniversaryDate, { day: 'numeric', month: 'long', year: 'numeric' })
-      : '14 de Junio de 2026';
-
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Collage de Nuestro Amor - Karlita & Javier</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,800;1,600&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap');
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      width: 1080px;
-      height: 1920px;
-      background: #fafafa;
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .mosaic-grid {
-      position: absolute;
-      top: 0; left: 0; width: 1080px; height: 1920px;
-      display: grid;
-      grid-template-columns: repeat(${mosaicCols}, 1fr);
-      grid-auto-rows: ${Math.floor(1920 / Math.max(mosaicRows, 2))}px;
-      gap: 5px;
-      padding: 5px;
-      background: #f8fafc;
-    }
-    .tile {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      border-radius: 8px;
-    }
-    .tile img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-      filter: saturate(1.08) brightness(0.96);
-    }
-    .overlay-vignette {
-      position: absolute;
-      top: 0; left: 0; width: 100%; height: 100%;
-      background: radial-gradient(circle at center, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.65) 100%);
-      z-index: 5;
-    }
-    .center-card {
-      position: relative;
-      z-index: 10;
-      background: rgba(255, 255, 255, 0.95);
-      border: 4px solid #a855f7;
-      border-radius: 36px;
-      padding: 38px 56px;
-      text-align: center;
-      max-width: 760px;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.12), 0 0 45px rgba(168, 85, 247, 0.35);
-      backdrop-filter: blur(20px);
-    }
-    .purple-heart {
-      font-size: 58px;
-      line-height: 1;
-      margin-bottom: 14px;
-    }
-    .time-primary {
-      font-size: 46px;
-      font-weight: 900;
-      color: #7e22ce;
-      letter-spacing: 2px;
-      margin-bottom: 16px;
-    }
-    .days-pill {
-      display: inline-block;
-      background: rgba(168, 85, 247, 0.12);
-      border: 2.5px solid #a855f7;
-      color: #9333ea;
-      font-size: 26px;
-      font-weight: 800;
-      padding: 12px 32px;
-      border-radius: 999px;
-      letter-spacing: 1px;
-    }
-  </style>
-</head>
-<body>
-  <div class="mosaic-grid">${tilesHtml}</div>
-  <div class="overlay-vignette"></div>
-  <div class="center-card">
-    <div class="purple-heart">💜</div>
-    <div class="time-primary">${timeTogetherLabel.toUpperCase()}</div>
-    <div>
-      <span class="days-pill">${effectiveDaysTogether} DÍAS JUNTOS</span>
-    </div>
-  </div>
-</body>
-</html>`;
-  };
+  const unlockedMessages = useMemo(() => {
+    const todayStr = toLocalDateString(new Date());
+    return messages.filter((m) => toLocalDateString(m.scheduled_date) <= todayStr);
+  }, [messages]);
 
   const handleImportCollage = async () => {
     if (isExporting) return;
@@ -266,7 +163,7 @@ export const LoveBookModal: React.FC<Props> = ({
           });
 
           let shareUri = uri;
-          if (FileSystemModule?.cacheDirectory) {
+          if (FileSystemModule?.cacheDirectory && FileSystemModule.copyAsync) {
             const dest = `${FileSystemModule.cacheDirectory}Collage_Nuestro_Amor_${Date.now()}.png`;
             try {
               await FileSystemModule.copyAsync({ from: uri, to: dest });
@@ -274,7 +171,7 @@ export const LoveBookModal: React.FC<Props> = ({
             } catch {}
           }
 
-          if (SharingModule?.shareAsync) {
+          if (SharingModule?.shareAsync && SharingModule.isAvailableAsync) {
             try {
               const isShareAvailable = await SharingModule.isAvailableAsync().catch(() => false);
               if (isShareAvailable) {
@@ -552,8 +449,8 @@ export const LoveBookModal: React.FC<Props> = ({
               </View>
             )}
 
-            {/* 3. EXTRACTOS DE CARTAS DE AMOR */}
-            {messages.length > 0 && (
+            {/* 3. EXTRACTOS DE CARTAS DE AMOR (solo cartas ya desbloqueadas hasta hoy) */}
+            {unlockedMessages.length > 0 && (
               <>
                 <View style={[styles.sectionHeader, { marginTop: 24 }]}>
                   <Text style={styles.sectionHeaderLabel}>PALABRAS DEL CORAZÓN</Text>
@@ -561,11 +458,11 @@ export const LoveBookModal: React.FC<Props> = ({
                   <View style={styles.chapterDivider} />
                 </View>
 
-                {messages.map((m) => (
+                {unlockedMessages.map((m) => (
                   <View key={m.id} style={styles.letterExcerptCard}>
                     <Ionicons name="quote" size={16} color="#f59e0b" style={{ marginBottom: 4 }} />
                     <Text style={styles.letterExcerptContent} numberOfLines={4}>
-                      {m.content}
+                      {parseLetterContentAndPhoto(m.content).text}
                     </Text>
                     <Text style={styles.letterExcerptAuthor}>
                       De: {m.sender || 'Karlita'} · {m.scheduled_date}

@@ -26,5 +26,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify SQL migration prefix uniqueness
+        run: |
+          node -e "
+            const fs = require('fs');
+            const files = fs.readdirSync('supabase/migrations').filter(f => f.endsWith('.sql')).sort();
+            const seen = new Map();
+            const dups = [];
+            for (const f of files) {
+              const prefix = f.split('_')[0];
+              if (prefix >= '20261215' && seen.has(prefix)) dups.push([seen.get(prefix), f]);
+              seen.set(prefix, f);
+            }
+            if (dups.length) {
+              console.error('Colisión de prefijo en migraciones SQL:', dups);
+              process.exit(1);
+            }
+            console.log('Migraciones SQL verificadas:', files.length);
+          "
+
       - name: Run Mobile Checks & Tests
         run: npm --workspace=mobile-app test

@@ -44,16 +44,41 @@ interface CoupleEventRow {
   event_time: string;
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
+async function timingSafeEqual(a: string, b: string): Promise<boolean> {
   const enc = new TextEncoder();
-  const bufA = enc.encode(a);
-  const bufB = enc.encode(b);
-  const maxLen = Math.max(bufA.length, bufB.length);
-  let diff = bufA.length ^ bufB.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    diff |= (bufA[i] ?? 0) ^ (bufB[i] ?? 0);
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const bufA = new Uint8Array(hashA);
+  const bufB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bufA.length; i += 1) {
+    diff |= bufA[i] ^ bufB[i];
   }
   return diff === 0;
+}
+
+const PAGE_SIZE = 1000;
+const EXPO_PUSH_TIMEOUT_MS = 10_000;
+const EXPO_PUSH_CHUNK_SIZE = 100;
+
+async function fetchAllRows<T>(
+  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error: { message: string } | null }>,
+  label: string,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; offset < 50_000; offset += PAGE_SIZE) {
+    const { data, error } = await fetchPage(offset, offset + PAGE_SIZE - 1);
+    if (error) {
+      console.warn(`[daily-push] Error leyendo ${label} (offset ${offset}):`, error.message);
+      break;
+    }
+    const batch = data ?? [];
+    all.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return all;
 }
 
 function getMexicoCityToday(): string {
@@ -67,24 +92,33 @@ function getMexicoCityToday(): string {
 }
 
 Deno.serve(async (req: Request) => {
+  if (req.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
+      status: 405,
+      headers: { 'Content-Type': 'application/json', Allow: 'POST' },
+    });
+  }
+
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 
     if (!supabaseUrl || !serviceRoleKey) {
       return new Response(
-        JSON.stringify({ error: 'Faltan variables SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY' }),
+        JSON.stringify({ error: 'Configuración interna incompleta' }),
         { status: 500, headers: { 'Content-Type': 'application/json' } },
       );
     }
 
-    // Verificación obligatoria (fail-closed) en tiempo constante: exige x-cron-secret válido o Bearer service_role desde pg_cron
+    // Verificación obligatoria (fail-closed) en tiempo constante (SHA-256 32B): exige x-cron-secret válido o Bearer service_role desde pg_cron
     const cronSecret = Deno.env.get('CRON_SECRET');
     const provided = req.headers.get('x-cron-secret') ?? '';
     const authHeader = req.headers.get('authorization') ?? '';
-    const hasValidCronSecret = Boolean(cronSecret && provided && timingSafeEqual(provided, cronSecret));
+    const hasValidCronSecret = Boolean(
+      cronSecret && provided && (await timingSafeEqual(provided, cronSecret))
+    );
     const hasValidServiceRole = Boolean(
-      serviceRoleKey && authHeader && timingSafeEqual(authHeader, `Bearer ${serviceRoleKey}`)
+      serviceRoleKey && authHeader && (await timingSafeEqual(authHeader, `Bearer ${serviceRoleKey}`))
     );
 
     if (!hasValidCronSecret && !hasValidServiceRole) {
@@ -98,20 +132,22 @@ Deno.serve(async (req: Request) => {
     const todayStr = getMexicoCityToday();
     const todayMonthDay = todayStr.slice(5); // MM-DD
 
-    // 1. Obtener tokens push activos agrupados por (couple_id, profile) y por couple_id
-    const { data: tokenRows, error: tokenErr } = await supabase
-      .from('push_tokens')
-      .select('couple_id, profile, token');
-    if (tokenErr) {
-      console.error('[daily-push] Error leyendo push_tokens:', tokenErr.message);
-      throw new Error(`Error leyendo push_tokens: ${tokenErr.message}`);
-    }
+    // 1. Obtener tokens push activos (paginados) agrupados estrictamente por couple_id
+    const tokenRows = await fetchAllRows<PushTokenRow>(
+      (from, to) =>
+        supabase
+          .from('push_tokens')
+          .select('couple_id, profile, token')
+          .not('couple_id', 'is', null)
+          .range(from, to),
+      'push_tokens',
+    );
 
     const tokensByCoupleAndProfile = new Map<string, string[]>();
     const tokensByCouple = new Map<string, Set<string>>();
-    for (const row of (tokenRows ?? []) as PushTokenRow[]) {
-      if (!row.token) continue;
-      const cid = row.couple_id || 'default';
+    for (const row of tokenRows) {
+      if (!row.token || !row.couple_id) continue;
+      const cid = row.couple_id;
       const key = `${cid}:${row.profile}`;
       const list = tokensByCoupleAndProfile.get(key) ?? [];
       list.push(row.token);
@@ -123,10 +159,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const getCoupleTokens = (coupleId?: string | null): string[] =>
-      Array.from(tokensByCouple.get(coupleId || 'default') ?? []);
+      coupleId ? Array.from(tokensByCouple.get(coupleId) ?? []) : [];
 
     const getProfileTokens = (coupleId: string | null | undefined, profile: string): string[] =>
-      tokensByCoupleAndProfile.get(`${coupleId || 'default'}:${profile}`) ?? [];
+      coupleId ? tokensByCoupleAndProfile.get(`${coupleId}:${profile}`) ?? [] : [];
 
     const notificationsToSend: Array<{
       dedupKey: string;
@@ -136,17 +172,20 @@ Deno.serve(async (req: Request) => {
       data: Record<string, unknown>;
     }> = [];
 
-    // 2. Cartas programadas para hoy no leídas
-    const { data: todayMessages, error: msgErr } = await supabase
-      .from('messages')
-      .select('id, couple_id, sender, recipient, scheduled_date')
-      .eq('scheduled_date', todayStr)
-      .eq('is_read', false);
-    if (msgErr) {
-      console.warn('[daily-push] Error leyendo messages:', msgErr.message);
-    }
+    // 2. Cartas programadas para hoy no leídas (paginadas)
+    const todayMessages = await fetchAllRows<MessageRow>(
+      (from, to) =>
+        supabase
+          .from('messages')
+          .select('id, couple_id, sender, recipient, scheduled_date')
+          .eq('scheduled_date', todayStr)
+          .eq('is_read', false)
+          .range(from, to),
+      'messages',
+    );
 
-    for (const msg of (todayMessages ?? []) as MessageRow[]) {
+    for (const msg of todayMessages) {
+      if (!msg.couple_id) continue;
       const recipient = msg.recipient === 'Ella' ? 'Karla' : msg.recipient || 'Karla';
       const senderDisplay = msg.sender === 'Karla' ? 'Karlita' : msg.sender || 'Javier';
       const targetTokens = getProfileTokens(msg.couple_id, recipient);
@@ -162,17 +201,20 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 3. Fechas importantes (aniversarios, mesiversarios, cumpleaños, etc.)
-    const { data: importantDates, error: datesErr } = await supabase
-      .from('important_dates')
-      .select('id, couple_id, title, kind, date, recurring_yearly');
-    if (datesErr) {
-      console.warn('[daily-push] Error leyendo important_dates:', datesErr.message);
-    }
+    // 3. Fechas importantes (paginadas)
+    const importantDates = await fetchAllRows<ImportantDateRow>(
+      (from, to) =>
+        supabase
+          .from('important_dates')
+          .select('id, couple_id, title, kind, date, recurring_yearly')
+          .range(from, to),
+      'important_dates',
+    );
 
     const todayDay = todayStr.slice(8, 10); // DD
 
-    for (const item of (importantDates ?? []) as ImportantDateRow[]) {
+    for (const item of importantDates) {
+      if (!item.couple_id) continue;
       const itemDateStr = String(item.date);
       const matchesToday =
         item.kind === 'monthiversary'
@@ -201,16 +243,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 4. Eventos del calendario compartido para hoy
-    const { data: coupleEvents, error: eventsErr } = await supabase
-      .from('couple_events')
-      .select('id, couple_id, title, event_date, event_time')
-      .eq('event_date', todayStr);
-    if (eventsErr) {
-      console.warn('[daily-push] Error leyendo couple_events:', eventsErr.message);
-    }
+    // 4. Eventos del calendario compartido para hoy (paginados)
+    const coupleEvents = await fetchAllRows<CoupleEventRow>(
+      (from, to) =>
+        supabase
+          .from('couple_events')
+          .select('id, couple_id, title, event_date, event_time')
+          .eq('event_date', todayStr)
+          .range(from, to),
+      'couple_events',
+    );
 
-    for (const ev of (coupleEvents ?? []) as CoupleEventRow[]) {
+    for (const ev of coupleEvents) {
+      if (!ev.couple_id) continue;
       const coupleTokens = getCoupleTokens(ev.couple_id);
       if (coupleTokens.length > 0) {
         const timePart = ev.event_time ? ` a las ${ev.event_time}` : '';
@@ -224,16 +269,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 5. "Un día como hoy" (aniversario anual de recuerdos/fotos en milestones)
-    const { data: milestones, error: milestonesErr } = await supabase
-      .from('milestones')
-      .select('id, couple_id, title, date');
-    if (milestonesErr) {
-      console.warn('[daily-push] Error leyendo milestones:', milestonesErr.message);
-    }
+    // 5. "Un día como hoy" (paginado)
+    const milestones = await fetchAllRows<{ id: string; couple_id?: string | null; title: string; date: string }>(
+      (from, to) =>
+        supabase
+          .from('milestones')
+          .select('id, couple_id, title, date')
+          .range(from, to),
+      'milestones',
+    );
 
     const currentYear = Number(todayStr.slice(0, 4));
-    for (const m of (milestones ?? []) as Array<{ id: string; couple_id?: string | null; title: string; date: string }>) {
+    for (const m of milestones) {
+      if (!m.couple_id) continue;
       const mDate = String(m.date || '');
       const mYear = Number(mDate.slice(0, 4));
       const coupleTokens = getCoupleTokens(m.couple_id);
@@ -254,84 +302,100 @@ Deno.serve(async (req: Request) => {
     let skippedCount = 0;
 
     for (const item of notificationsToSend) {
-      // Verificar idempotencia antes de enviar para permitir reintentos si Expo Push API falla
-      const { data: existingLog } = await supabase
+      // Reclamar idempotencia atómicamente en push_log ANTES de enviar para evitar race conditions
+      const { data: claimed, error: claimErr } = await supabase
         .from('push_log')
-        .select('id')
-        .eq('dedup_key', item.dedupKey)
-        .maybeSingle();
+        .upsert(
+          [
+            {
+              dedup_key: item.dedupKey,
+              payload: { title: item.title, body: item.body, data: item.data },
+            },
+          ],
+          { onConflict: 'dedup_key', ignoreDuplicates: true },
+        )
+        .select('id');
 
-      if (existingLog) {
+      if (claimErr) {
+        console.warn(`[daily-push] Error reclamando push_log (${item.dedupKey}):`, claimErr.message);
+        continue;
+      }
+
+      if (!claimed || claimed.length === 0) {
         skippedCount += 1;
         continue;
       }
 
-      const expoPayloads = item.to.map((token) => ({
-        to: token,
-        sound: 'default',
-        title: item.title,
-        body: item.body,
-        data: item.data,
-        priority: 'high',
-      }));
+      const claimedId = claimed[0]?.id;
+      let okTickets = 0;
+      const staleTokens: string[] = [];
+      let hadNetworkFailure = false;
 
-      const expoRes = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(expoPayloads),
-      });
+      for (let i = 0; i < item.to.length; i += EXPO_PUSH_CHUNK_SIZE) {
+        const chunkTokens = item.to.slice(i, i + EXPO_PUSH_CHUNK_SIZE);
+        const expoPayloads = chunkTokens.map((token) => ({
+          to: token,
+          sound: 'default',
+          title: item.title,
+          body: item.body,
+          data: item.data,
+          priority: 'high',
+        }));
 
-      if (expoRes.ok) {
-        let okTickets = 0;
-        const staleTokens: string[] = [];
         try {
-          const expoJson = await expoRes.json();
-          const tickets = Array.isArray(expoJson?.data)
-            ? expoJson.data
-            : expoJson?.data
-            ? [expoJson.data]
-            : [];
-          tickets.forEach((ticket: any, idx: number) => {
-            if (ticket?.status === 'ok') {
-              okTickets += 1;
-            } else if (ticket?.details?.error === 'DeviceNotRegistered' && item.to[idx]) {
-              staleTokens.push(item.to[idx]);
-            }
+          const expoRes = await fetch(EXPO_PUSH_URL, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(expoPayloads),
+            signal: AbortSignal.timeout(EXPO_PUSH_TIMEOUT_MS),
           });
-        } catch {
-          okTickets = expoPayloads.length;
-        }
 
-        if (staleTokens.length > 0) {
-          const { error: delErr } = await supabase.from('push_tokens').delete().in('token', staleTokens);
-          if (delErr) {
-            console.warn('[daily-push] Error limpiando tokens obsoletos:', delErr.message);
+          if (expoRes.ok) {
+            try {
+              const expoJson = await expoRes.json();
+              const tickets = Array.isArray(expoJson?.data)
+                ? expoJson.data
+                : expoJson?.data
+                ? [expoJson.data]
+                : [];
+              tickets.forEach((ticket: { status?: string; details?: { error?: string } }, idx: number) => {
+                if (ticket?.status === 'ok') {
+                  okTickets += 1;
+                } else if (ticket?.details?.error === 'DeviceNotRegistered' && chunkTokens[idx]) {
+                  staleTokens.push(chunkTokens[idx]);
+                }
+              });
+            } catch {
+              okTickets += expoPayloads.length;
+            }
+          } else {
+            hadNetworkFailure = true;
+            const errText = await expoRes.text().catch(() => '');
+            console.error(
+              `[daily-push] Expo Push API respondió ${expoRes.status} para ${item.dedupKey}: ${errText}`,
+            );
           }
+        } catch (fetchErr) {
+          hadNetworkFailure = true;
+          console.error(`[daily-push] Timeout o error de red enviando ${item.dedupKey}:`, fetchErr);
         }
+      }
 
-        if (okTickets > 0) {
-          sentCount += okTickets;
-          const { error: logErr } = await supabase.from('push_log').upsert(
-            [
-              {
-                dedup_key: item.dedupKey,
-                payload: { title: item.title, body: item.body, data: item.data },
-              },
-            ],
-            { onConflict: 'dedup_key', ignoreDuplicates: true },
-          );
-          if (logErr) {
-            console.warn('[daily-push] Error guardando push_log:', logErr.message);
-          }
+      if (staleTokens.length > 0) {
+        const { error: delErr } = await supabase.from('push_tokens').delete().in('token', staleTokens);
+        if (delErr) {
+          console.warn('[daily-push] Error limpiando tokens obsoletos:', delErr.message);
         }
-      } else {
-        const errText = await expoRes.text().catch(() => '');
-        console.error(
-          `[daily-push] Expo Push API respondió ${expoRes.status} para ${item.dedupKey}: ${errText}`
-        );
+      }
+
+      if (okTickets > 0) {
+        sentCount += okTickets;
+      } else if (hadNetworkFailure && claimedId) {
+        // Liberar el claim para permitir reintento si Expo falló por red/timeout
+        await supabase.from('push_log').delete().eq('id', claimedId);
       }
     }
 
@@ -345,10 +409,11 @@ Deno.serve(async (req: Request) => {
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     );
   } catch (err) {
+    console.error('[daily-push] Error inesperado:', err);
     return new Response(
       JSON.stringify({
         success: false,
-        error: err instanceof Error ? err.message : 'Error interno en daily-push',
+        error: 'Internal server error',
       }),
       { status: 500, headers: { 'Content-Type': 'application/json' } },
     );

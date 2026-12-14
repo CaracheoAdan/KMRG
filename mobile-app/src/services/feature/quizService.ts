@@ -2,7 +2,7 @@ import { UserProfile } from '../../types';
 import { sanitizeInput } from '../../theme/designSystem';
 import { getHomeState } from '../CoupleSyncService';
 import { sendPartnerPushNotification } from '../NotificationService';
-import { fetchAll, upsertRow, deleteRow, subscribeTable } from './featureStore';
+import { fetchAll, readCache, upsertRow, deleteRow, subscribeTable } from './featureStore';
 
 export type QuizQuestionRow = {
   id: string;
@@ -177,15 +177,19 @@ export async function submitQuizAttempt(params: {
   chosenIndex: number;
 }): Promise<QuizAttemptRow> {
   const isCorrect = params.chosenIndex === Number(params.question.correct_index);
+  const cachedAttempts = await readCache<QuizAttemptRow>(ATTEMPTS_TABLE);
+  const existing = cachedAttempts.find(
+    (a) => a.question_id === params.question.id && a.profile === params.profile,
+  );
   const saved = await upsertRow<QuizAttemptRow>(
     ATTEMPTS_TABLE,
     {
-      id: '',
+      id: existing?.id || '',
       question_id: params.question.id,
       profile: params.profile,
       chosen_index: params.chosenIndex,
       is_correct: isCorrect,
-      created_at: new Date().toISOString(),
+      created_at: existing?.created_at || new Date().toISOString(),
     },
     {
       onConflict: 'question_id,profile',

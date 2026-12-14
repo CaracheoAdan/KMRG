@@ -47,6 +47,22 @@ function escapeHtml(raw?: string | null): string {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizeCssHexColor(raw?: string | null, fallback = '#9333ea'): string {
+  if (!raw || typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(trimmed) ? trimmed : fallback;
+}
+
+function sanitizeImageSrcForPrint(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed.replace(/\s+/g, '');
+  }
+  return null;
+}
+
 export interface ExportBookOptions {
   anniversaryDate?: string;
   primaryColor?: string;
@@ -67,7 +83,7 @@ export interface ExportBookOptions {
 export function generatePrintableBookHtml(options: ExportBookOptions): string {
   const {
     anniversaryDate = '2024-02-14',
-    primaryColor = '#9333ea',
+    primaryColor: rawPrimaryColor = '#9333ea',
     loveReasons = [],
     messages = [],
     milestones = [],
@@ -76,6 +92,7 @@ export function generatePrintableBookHtml(options: ExportBookOptions): string {
     dailyQuestionGroups = [],
     gratitudeEntries = [],
   } = options;
+  const primaryColor = sanitizeCssHexColor(rawPrimaryColor, '#9333ea');
 
   const todayStr = toLocalDateString(new Date());
   const breakdown = calculateTimeTogether(anniversaryDate);
@@ -130,18 +147,19 @@ export function generatePrintableBookHtml(options: ExportBookOptions): string {
               month: 'long',
               year: 'numeric',
             });
-            const color = m.theme_color || primaryColor;
+            const color = sanitizeCssHexColor(m.theme_color, primaryColor);
+            const safePhotoUrl = sanitizeImageSrcForPrint(parsed.photoUrl);
 
             return `
-            <div class="letter-card" style="border-left: 5px solid ${escapeHtml(color)};">
+            <div class="letter-card" style="border-left: 5px solid ${color};">
               <div class="letter-header">
                 <span class="letter-date">${escapeHtml(dateLabel)}</span>
                 <span class="letter-meta">De <strong>${senderName}</strong> para <strong>${recipientName}</strong></span>
               </div>
               <p class="letter-content">“${escapeHtml(parsed.text).replace(/\n/g, '<br/>')}”</p>
               ${
-                parsed.photoUrl
-                  ? `<div class="letter-photo-wrap"><img src="${escapeHtml(parsed.photoUrl)}" class="letter-photo" alt="Foto en carta" onerror="this.style.display='none'" /></div>`
+                safePhotoUrl
+                  ? `<div class="letter-photo-wrap"><img src="${escapeHtml(safePhotoUrl)}" class="letter-photo" alt="Foto en carta" onerror="this.style.display='none'" /></div>`
                   : ''
               }
               ${
@@ -167,12 +185,13 @@ export function generatePrintableBookHtml(options: ExportBookOptions): string {
     sortedMilestones.length > 0
       ? `<div class="memories-grid">
           ${sortedMilestones
-            .map(
-              (ms) => `
+            .map((ms) => {
+              const safeMilestoneImg = sanitizeImageSrcForPrint(ms.image_url);
+              return `
             <div class="memory-item">
               ${
-                ms.image_url
-                  ? `<img src="${escapeHtml(ms.image_url)}" class="memory-img" alt="${escapeHtml(ms.title)}" onerror="this.style.display='none'" />`
+                safeMilestoneImg
+                  ? `<img src="${escapeHtml(safeMilestoneImg)}" class="memory-img" alt="${escapeHtml(ms.title)}" onerror="this.style.display='none'" />`
                   : ''
               }
               <div class="memory-caption">
@@ -181,8 +200,8 @@ export function generatePrintableBookHtml(options: ExportBookOptions): string {
                   formatDisplayDate(ms.date, { day: 'numeric', month: 'short', year: 'numeric' })
                 )}</div>
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join('')}
         </div>`
       : `<p class="empty-note">Aún no hay fotografías en el álbum.</p>`;
@@ -284,6 +303,7 @@ export function generatePrintableBookHtml(options: ExportBookOptions): string {
 <html lang="es">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline';" />
   <title>Nuestro Libro de Amor - Karlita & Javier</title>
   <style>
     @page { size: A4; margin: 18mm 16mm; }
@@ -640,7 +660,7 @@ export async function exportCoupleBookToPdf(options: ExportBookOptions): Promise
       } catch {}
 
       if (typeof window !== 'undefined') {
-        const win = window.open('', '_blank');
+        const win = window.open('', '_blank', 'noopener,noreferrer');
         if (win) {
           win.document.write(html);
           win.document.close();

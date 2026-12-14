@@ -46,12 +46,17 @@ export function subscribeAppLockSettings(listener: SettingsListener): () => void
   };
 }
 
+let lastKnownAppLockEnabled: boolean | null = null;
+
 export async function isAppLockEnabled(): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(APP_LOCK_ENABLED_KEY);
-    return raw === '1' || raw === 'true';
+    const enabled = raw === '1' || raw === 'true';
+    lastKnownAppLockEnabled = enabled;
+    return enabled;
   } catch {
-    return false;
+    // Fail-closed si ya sabemos que el bloqueo estaba activo
+    return lastKnownAppLockEnabled === true;
   }
 }
 
@@ -75,6 +80,7 @@ export async function getAppLockSettings(): Promise<AppLockSettings> {
 }
 
 export async function setAppLockEnabled(enabled: boolean): Promise<void> {
+  lastKnownAppLockEnabled = enabled;
   try {
     await AsyncStorage.setItem(APP_LOCK_ENABLED_KEY, enabled ? '1' : '0');
   } catch {

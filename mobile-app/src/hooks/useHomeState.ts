@@ -28,13 +28,13 @@ export function useHomeState(): HomeState {
     };
 
     const unsubInteractions = subscribeRealtimeInteractions((row) => {
-      if (row.type === 'sync_home_state') {
-        handleHomePayload(row.payload);
+      if (row.type === 'sync_home_state' && row.payload && typeof row.payload === 'object') {
+        handleHomePayload(row.payload as Partial<HomeState>);
       }
     });
     const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
-      if (row.state_key === 'sync_home_state') {
-        handleHomePayload(row.payload);
+      if (row.state_key === 'sync_home_state' && row.payload && typeof row.payload === 'object') {
+        handleHomePayload(row.payload as Partial<HomeState>);
       }
     });
 

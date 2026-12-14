@@ -37,6 +37,14 @@ export interface OnThisDayInput {
 }
 
 function parseYmd(dateStr: string): { year: number; month: number; day: number } | null {
+  const direct = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateStr || '').trim());
+  if (direct) {
+    return {
+      year: Number(direct[1]),
+      month: Number(direct[2]),
+      day: Number(direct[3]),
+    };
+  }
   const normalized = toLocalDateString(dateStr);
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
   if (!match) return null;

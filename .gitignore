@@ -55,3 +55,11 @@ web-build/
 prisma/migrations/dev.db
 *.sqlite
 *.sqlite-journal
+
+# Backups & Supabase CLI temp artifacts
+backups/
+*.dump
+*.sql.gz
+*.enc
+supabase/.temp/
+supabase/.branches/

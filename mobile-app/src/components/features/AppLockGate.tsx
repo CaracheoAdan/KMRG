@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   AppStateStatus,
+  Modal,
   Platform,
   StyleSheet,
   Text,
@@ -135,75 +136,86 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ children }) => {
   }, [runUnlockPrompt]);
 
   const greetingName = profile ? getDisplayName(profile) : 'Amor';
+  const showLockModal = isLocked || isCheckingLock || isPrivacyShieldVisible;
 
   return (
     <View style={styles.root}>
-      {isCheckingLock ? null : children}
-      {isCheckingLock || isPrivacyShieldVisible ? (
-        <View
-          style={[styles.overlay, { backgroundColor: colors.background }]}
-          accessibilityViewIsModal
-        >
-          <View style={[styles.iconCircle, { backgroundColor: `${primaryColor}18` }]}>
-            <Ionicons name="lock-closed" size={32} color={primaryColor} />
-          </View>
-          <Text style={[styles.brand, { color: primaryColor }]}>KMRG</Text>
-        </View>
-      ) : null}
-      {isLocked ? (
-        <View
-          style={[styles.overlay, { backgroundColor: colors.background }]}
-          accessibilityViewIsModal
-        >
+      {/* No montar children mientras la app está verificando o bloqueada: impide que Modales nativos o deep links salten el candado */}
+      {isCheckingLock || isLocked ? null : children}
+      <Modal
+        visible={showLockModal}
+        animationType="fade"
+        transparent={false}
+        statusBarTranslucent
+        onRequestClose={() => {
+          // Impedir cerrar el candado con el botón físico Atrás en Android
+        }}
+      >
+        {isLocked ? (
           <View
-            style={[
-              styles.card,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                shadowColor: colors.shadow,
-              },
-            ]}
+            style={[styles.overlay, { backgroundColor: colors.background }]}
+            accessibilityViewIsModal
+          >
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  shadowColor: colors.shadow,
+                },
+              ]}
+            >
+              <View style={[styles.iconCircle, { backgroundColor: `${primaryColor}18` }]}>
+                <Ionicons name="lock-closed" size={36} color={primaryColor} />
+              </View>
+
+              <Text style={[styles.brand, { color: primaryColor }]}>KMRG</Text>
+              <Text style={[styles.title, { color: colors.text }]}>
+                Rincón privado de {greetingName}
+              </Text>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                Usa tu huella, Face ID o el código de tu teléfono para proteger sus recuerdos y cartas.
+              </Text>
+
+              {authError ? (
+                <Text style={[styles.errorText, { color: colors.danger }]}>{authError}</Text>
+              ) : null}
+
+              <TouchableOpacity
+                onPress={() => void runUnlockPrompt()}
+                disabled={isAuthenticating}
+                activeOpacity={0.85}
+                style={[
+                  styles.unlockBtn,
+                  { backgroundColor: primaryColor, opacity: isAuthenticating ? 0.65 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Desbloquear"
+              >
+                {isAuthenticating ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Ionicons name="finger-print" size={20} color="#ffffff" />
+                )}
+                <Text style={styles.unlockBtnText}>
+                  {isAuthenticating ? 'Verificando...' : 'Desbloquear'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={[styles.overlay, { backgroundColor: colors.background }]}
+            accessibilityViewIsModal
           >
             <View style={[styles.iconCircle, { backgroundColor: `${primaryColor}18` }]}>
-              <Ionicons name="lock-closed" size={36} color={primaryColor} />
+              <Ionicons name="lock-closed" size={32} color={primaryColor} />
             </View>
-
             <Text style={[styles.brand, { color: primaryColor }]}>KMRG</Text>
-            <Text style={[styles.title, { color: colors.text }]}>
-              Rincón privado de {greetingName}
-            </Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Usa tu huella, Face ID o el código de tu teléfono para proteger sus recuerdos y cartas.
-            </Text>
-
-            {authError ? (
-              <Text style={[styles.errorText, { color: colors.danger }]}>{authError}</Text>
-            ) : null}
-
-            <TouchableOpacity
-              onPress={() => void runUnlockPrompt()}
-              disabled={isAuthenticating}
-              activeOpacity={0.85}
-              style={[
-                styles.unlockBtn,
-                { backgroundColor: primaryColor, opacity: isAuthenticating ? 0.65 : 1 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Desbloquear"
-            >
-              {isAuthenticating ? (
-                <ActivityIndicator size="small" color="#ffffff" />
-              ) : (
-                <Ionicons name="finger-print" size={20} color="#ffffff" />
-              )}
-              <Text style={styles.unlockBtnText}>
-                {isAuthenticating ? 'Verificando...' : 'Desbloquear'}
-              </Text>
-            </TouchableOpacity>
           </View>
-        </View>
-      ) : null}
+        )}
+      </Modal>
     </View>
   );
 };

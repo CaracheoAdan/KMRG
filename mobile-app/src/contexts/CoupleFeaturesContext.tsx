@@ -10,6 +10,7 @@ import React, {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useProfile } from './ProfileContext';
 import {
+  getCachedHomeState,
   getHomeState,
   saveHomeState,
   subscribeHomeState,
@@ -240,17 +241,13 @@ export const CoupleFeaturesProvider: React.FC<{ children: React.ReactNode }> = (
 
   const saveSong = useCallback(
     async (newSong: TodaySongData) => {
-      let nextHomeSnapshot: HomeState | null = null;
-      setHomeState((prev) => {
-        nextHomeSnapshot = {
-          ...prev,
-          todaySong: newSong,
-        };
-        return nextHomeSnapshot;
-      });
-      if (nextHomeSnapshot) {
-        await saveHomeState(activeProfile, nextHomeSnapshot);
-      }
+      const latestHome = await getCachedHomeState();
+      const nextHomeSnapshot: HomeState = {
+        ...latestHome,
+        todaySong: newSong,
+      };
+      setHomeState(nextHomeSnapshot);
+      await saveHomeState(activeProfile, nextHomeSnapshot);
     },
     [activeProfile],
   );

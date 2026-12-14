@@ -39,7 +39,7 @@ AS $$
     );
 $$;
 
--- Aplicar RLS estricto a todas las tablas del sistema KMRG
+-- Aplicar RLS estricto preservando el aislamiento multi-pareja por `couple_id`
 DO $$
 DECLARE
   tbl TEXT;
@@ -49,7 +49,7 @@ BEGIN
     'messages', 'milestones', 'interactions', 'couple_states',
     'daily_answers', 'quiz_questions', 'quiz_attempts', 'gratitude_entries',
     'couple_events', 'important_dates', 'savings_goals', 'savings_contributions',
-    'push_tokens', 'push_log', 'love_coupons', 'first_times', 'shared_doodles'
+    'push_tokens', 'love_coupons', 'first_times', 'shared_doodles'
   ]
   LOOP
     IF EXISTS (
@@ -66,15 +66,28 @@ BEGIN
       END LOOP;
 
       EXECUTE format(
-        'CREATE POLICY %I ON public.%I FOR ALL USING (public.is_kmrg_partner()) WITH CHECK (public.is_kmrg_partner())',
-        'KMRG solo pareja autenticada en ' || tbl,
+        'CREATE POLICY %I ON public.%I FOR ALL TO authenticated USING (public.is_kmrg_partner() AND couple_id = public.current_couple_id()) WITH CHECK (public.is_kmrg_partner() AND couple_id = public.current_couple_id())',
+        'KMRG solo pareja autenticada aislada en ' || tbl,
         tbl
       );
     END IF;
   END LOOP;
 END $$;
 
--- Endurecer bucket de almacenamiento multimedia `kmrg-media` (solo pareja autenticada)
+-- `push_log` permanece cerrado a clientes (solo service_role y triggers SECURITY DEFINER)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'push_log'
+  ) THEN
+    ALTER TABLE public.push_log ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS "Lectura push_log autenticada" ON public.push_log;
+    DROP POLICY IF EXISTS "KMRG solo pareja autenticada en push_log" ON public.push_log;
+  END IF;
+END $$;
+
+-- Endurecer bucket de almacenamiento multimedia `kmrg-media` (solo pareja autenticada y carpeta propia)
 UPDATE storage.buckets
 SET public = false
 WHERE id = 'kmrg-media';
@@ -90,5 +103,14 @@ DROP POLICY IF EXISTS "KMRG storage solo pareja autenticada" ON storage.objects;
 
 CREATE POLICY "KMRG storage solo pareja autenticada"
   ON storage.objects FOR ALL
-  USING (bucket_id = 'kmrg-media' AND public.is_kmrg_partner())
-  WITH CHECK (bucket_id = 'kmrg-media' AND public.is_kmrg_partner());
+  TO authenticated
+  USING (
+    bucket_id = 'kmrg-media'
+    AND public.is_kmrg_partner()
+    AND (storage.foldername(name))[1] = public.current_couple_id()::text
+  )
+  WITH CHECK (
+    bucket_id = 'kmrg-media'
+    AND public.is_kmrg_partner()
+    AND (storage.foldername(name))[1] = public.current_couple_id()::text
+  );

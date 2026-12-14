@@ -24,12 +24,33 @@ export function getConfiguredEmailForProfile(profile: UserProfile): string {
   return (process.env.EXPO_PUBLIC_JAVIER_EMAIL || '').trim().toLowerCase();
 }
 
+function toErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message || fallback;
+  }
+  return fallback;
+}
+
+export function isValidAuthCallbackUrl(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'kmrg:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    return host === 'auth-callback' || path === '/auth-callback' || path === 'auth-callback';
+  } catch {
+    return false;
+  }
+}
+
 export function formatCoupleInviteCode(raw: string): string {
   const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (/^\d{4}$/.test(cleaned)) {
     return `KMRG-${cleaned}`;
   }
-  if (/^KMRG\d{4}$/.test(cleaned)) {
+  if (/^KMRG[A-Z0-9]{4,10}$/.test(cleaned)) {
     return `KMRG-${cleaned.slice(4)}`;
   }
   return cleaned;
@@ -165,10 +186,10 @@ export async function signUpCoupleWithEmail(
       userId: data.user?.id,
       needsVerification,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'No se pudo crear la cuenta en Supabase Auth.',
+      error: toErrorMessage(err, 'No se pudo crear la cuenta en Supabase Auth.'),
     };
   }
 }
@@ -215,10 +236,10 @@ export async function verifyEmailOtpCode(
       email: data.user?.email || cleanEmail,
       userId: data.user?.id,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'No se pudo verificar el código.',
+      error: toErrorMessage(err, 'No se pudo verificar el código.'),
     };
   }
 }
@@ -240,16 +261,18 @@ export async function resendSignupOtpCode(email: string): Promise<SupabaseAuthRe
       return { ok: false, error: translateAuthError(error.message) };
     }
     return { ok: true, email: cleanEmail };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'No se pudo reenviar el correo.',
+      error: toErrorMessage(err, 'No se pudo reenviar el correo.'),
     };
   }
 }
 
 export async function completeAuthFromDeepLinkUrl(url: string): Promise<SupabaseAuthResult> {
-  if (!url) return { ok: false, error: 'Enlace vacío.' };
+  if (!isValidAuthCallbackUrl(url)) {
+    return { ok: false, error: 'El enlace de confirmación no es válido para KMRG.' };
+  }
   try {
     const hashPart = url.includes('#') ? url.split('#')[1] : '';
     const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
@@ -261,6 +284,7 @@ export async function completeAuthFromDeepLinkUrl(url: string): Promise<Supabase
       return { ok: false, error: translateAuthError(decodeURIComponent(errDesc.replace(/\+/g, ' '))) };
     }
 
+    // Solo aceptar flujo PKCE (`code`) que valida contra el code_verifier local (evita Login CSRF / Session Fixation)
     const code = queryParams.get('code') || params.get('code');
     if (code) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
@@ -274,26 +298,9 @@ export async function completeAuthFromDeepLinkUrl(url: string): Promise<Supabase
       };
     }
 
-    const accessToken = params.get('access_token');
-    const refreshToken = params.get('refresh_token');
-    if (accessToken && refreshToken) {
-      const { data, error } = await supabase.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      });
-      if (error || !data?.session) {
-        return { ok: false, error: translateAuthError(error?.message) };
-      }
-      return {
-        ok: true,
-        email: data.user?.email || '',
-        userId: data.user?.id,
-      };
-    }
-
-    return { ok: false, error: 'El enlace no contiene una sesión válida.' };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'No se pudo procesar el enlace de confirmación.' };
+    return { ok: false, error: 'El enlace expiró o no contiene un código PKCE válido. Usa el código OTP de 6 dígitos.' };
+  } catch (err: unknown) {
+    return { ok: false, error: toErrorMessage(err, 'No se pudo procesar el enlace de confirmación.') };
   }
 }
 
@@ -323,10 +330,10 @@ export async function signInCoupleWithSupabaseAuth(
       email: data.user?.email || cleanEmail,
       userId: data.user?.id,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'No se pudo conectar con Supabase Auth.',
+      error: toErrorMessage(err, 'No se pudo conectar con Supabase Auth.'),
     };
   }
 }
@@ -374,12 +381,21 @@ export async function hasActiveSupabaseAuthSession(): Promise<boolean> {
 }
 
 let cachedCoupleIdMemory: string | null = null;
+let inFlightCoupleIdPromise: Promise<string | null> | null = null;
+
+function isCoupleLinkRecord(val: unknown): val is CoupleLinkRecord {
+  if (!val || typeof val !== 'object') return false;
+  const obj = val as Record<string, unknown>;
+  return typeof obj.id === 'string' && obj.id.length > 0 && typeof obj.invite_code === 'string';
+}
 
 export async function getCachedCoupleLink(): Promise<CoupleLinkRecord | null> {
   try {
     const raw = await AsyncStorage.getItem(COUPLE_LINK_CACHE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as CoupleLinkRecord) : null;
-    if (parsed?.id) cachedCoupleIdMemory = parsed.id;
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isCoupleLinkRecord(parsed)) return null;
+    cachedCoupleIdMemory = parsed.id;
     return parsed;
   } catch {
     return null;
@@ -389,7 +405,32 @@ export async function getCachedCoupleLink(): Promise<CoupleLinkRecord | null> {
 export async function getCurrentCoupleId(): Promise<string | null> {
   if (cachedCoupleIdMemory) return cachedCoupleIdMemory;
   const cached = await getCachedCoupleLink();
-  return cached?.id || null;
+  if (cached?.id) return cached.id;
+
+  // Si hay sesión Auth activa pero aún no había caché local, hidratar desde Supabase (deduplicado)
+  if (isSupabaseAuthEnabled()) {
+    if (!inFlightCoupleIdPromise) {
+      inFlightCoupleIdPromise = (async () => {
+        try {
+          const hasSession = await hasActiveSupabaseAuthSession();
+          if (!hasSession) return null;
+          const res = await getMyCoupleLink();
+          return res.link?.id || null;
+        } catch {
+          return null;
+        } finally {
+          inFlightCoupleIdPromise = null;
+        }
+      })();
+    }
+    return inFlightCoupleIdPromise;
+  }
+  return null;
+}
+
+export function clearCachedCoupleIdMemory(): void {
+  cachedCoupleIdMemory = null;
+  inFlightCoupleIdPromise = null;
 }
 
 async function cacheCoupleLink(link: CoupleLinkRecord | null): Promise<void> {
@@ -414,12 +455,12 @@ export async function getMyCoupleLink(): Promise<CoupleLinkResult> {
     const link = row ?? null;
     await cacheCoupleLink(link);
     return { ok: true, link };
-  } catch (err: any) {
+  } catch (err: unknown) {
     const cached = await getCachedCoupleLink();
     return {
       ok: false,
       link: cached,
-      error: err?.message || 'No se pudo consultar el estado de conexión.',
+      error: toErrorMessage(err, 'No se pudo consultar el estado de conexión.'),
     };
   }
 }
@@ -440,10 +481,10 @@ export async function createCoupleInviteCode(profile: UserProfile): Promise<Coup
     const link = (Array.isArray(data) ? data[0] : data) as CoupleLinkRecord;
     await cacheCoupleLink(link);
     return { ok: true, link };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'Error generando el código de conexión.',
+      error: toErrorMessage(err, 'Error generando el código de conexión.'),
     };
   }
 }
@@ -470,10 +511,10 @@ export async function joinCoupleWithInviteCode(
     const link = (Array.isArray(data) ? data[0] : data) as CoupleLinkRecord;
     await cacheCoupleLink(link);
     return { ok: true, link };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       ok: false,
-      error: err?.message || 'Error conectando cuentas.',
+      error: toErrorMessage(err, 'Error conectando cuentas.'),
     };
   }
 }

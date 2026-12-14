@@ -16,27 +16,36 @@ export interface SongPreviewMetadata {
 
 const memoryCache = new Map<string, SongPreviewMetadata>();
 
+const SPOTIFY_HOSTS = new Set(['open.spotify.com', 'spotify.com', 'www.spotify.com', 'spotify.link', 'play.spotify.com']);
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be']);
+const APPLE_MUSIC_HOSTS = new Set(['music.apple.com', 'itunes.apple.com']);
+const OEMBED_TIMEOUT_MS = 6000;
+
+function parseSafeHttpsUrl(rawUrl?: string): URL | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function isValidSongUrl(rawUrl?: string): boolean {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
-  return /^https?:\/\/\S+/i.test(rawUrl.trim());
+  return parseSafeHttpsUrl(rawUrl) !== null;
 }
 
 export function detectSongProvider(rawUrl?: string): SongProvider {
-  if (!rawUrl || typeof rawUrl !== 'string') return 'other';
-  const lower = rawUrl.trim().toLowerCase();
-  if (lower.includes('spotify.com') || lower.includes('spotify.link')) {
-    return 'spotify';
-  }
-  if (
-    lower.includes('youtube.com') ||
-    lower.includes('youtu.be') ||
-    lower.includes('music.youtube.com')
-  ) {
-    return 'youtube';
-  }
-  if (lower.includes('music.apple.com') || lower.includes('itunes.apple.com')) {
-    return 'apple_music';
-  }
+  const parsed = parseSafeHttpsUrl(rawUrl);
+  if (!parsed) return 'other';
+  const host = parsed.hostname.toLowerCase();
+  if (SPOTIFY_HOSTS.has(host)) return 'spotify';
+  if (YOUTUBE_HOSTS.has(host)) return 'youtube';
+  if (APPLE_MUSIC_HOSTS.has(host)) return 'apple_music';
   return 'other';
 }
 
@@ -130,25 +139,34 @@ export async function fetchSongPreview(rawUrl?: string): Promise<SongPreviewMeta
     return baseline;
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), OEMBED_TIMEOUT_MS) : null;
   try {
-    const response = await fetch(oembedEndpoint);
+    const response = await fetch(
+      oembedEndpoint,
+      controller ? { signal: controller.signal } : undefined,
+    );
     if (!response.ok) {
       return cached || baseline;
     }
-    const data: any = await response.json();
+    const rawData: unknown = await response.json();
+    const data = rawData && typeof rawData === 'object' ? (rawData as Record<string, unknown>) : {};
+    const rawThumb = typeof data.thumbnail_url === 'string' ? data.thumbnail_url.trim() : undefined;
+    const safeThumb = rawThumb && parseSafeHttpsUrl(rawThumb) ? rawThumb : undefined;
     const enriched: SongPreviewMetadata = {
       url: cleanUrl,
       provider,
       providerLabel,
-      title: typeof data?.title === 'string' ? data.title.trim() : undefined,
-      authorName: typeof data?.author_name === 'string' ? data.author_name.trim() : undefined,
-      thumbnailUrl:
-        typeof data?.thumbnail_url === 'string' ? data.thumbnail_url.trim() : undefined,
+      title: typeof data.title === 'string' ? data.title.trim() : undefined,
+      authorName: typeof data.author_name === 'string' ? data.author_name.trim() : undefined,
+      thumbnailUrl: safeThumb,
       fetchedAt: new Date().toISOString(),
     };
     await writeCacheEntry(cleanUrl, enriched);
     return enriched;
   } catch {
     return cached || baseline;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

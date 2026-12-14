@@ -83,8 +83,27 @@ export function optimizePosterUrl(url?: string): string | undefined {
   return trimmed;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any | null> {
+function isSafeHttpsPosterUrl(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://')) {
+    return `https://${trimmed.slice(7)}`;
+  }
+  return trimmed.startsWith('https://') ? trimmed : '';
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs = 5500,
+  externalSignal?: AbortSignal,
+): Promise<unknown | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const onExternalAbort = () => controller?.abort();
+  if (externalSignal && controller) {
+    if (externalSignal.aborted) return null;
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
@@ -94,6 +113,9 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<any 
     return null;
   } finally {
     if (timer) clearTimeout(timer);
+    if (externalSignal && controller) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -109,25 +131,34 @@ function cleanImdbSlug(query: string): string {
 }
 
 function mapImdbResults(
-  rawItems: any[],
+  rawItems: unknown[],
   fallbackQuery: string,
   preferredGenre?: string | null,
 ): CatalogMovieResult[] {
-  const titles = rawItems.filter(
-    (item: any) => item?.id && String(item.id).startsWith('tt'),
-  );
-  return titles.slice(0, 8).map((item: any) => {
-    const rawPoster = Array.isArray(item.i) ? item.i[0] : item.i?.imageUrl;
+  const titles = rawItems.filter((item): item is Record<string, unknown> => {
+    if (!item || typeof item !== 'object') return false;
+    const id = (item as Record<string, unknown>).id;
+    return Boolean(id && String(id).startsWith('tt'));
+  });
+  return titles.slice(0, 8).map((item) => {
+    const imgField = item.i;
+    const rawPoster = Array.isArray(imgField)
+      ? typeof imgField[0] === 'string'
+        ? imgField[0]
+        : undefined
+      : imgField && typeof imgField === 'object' && 'imageUrl' in imgField
+        ? String((imgField as { imageUrl?: unknown }).imageUrl || '')
+        : undefined;
     const typeHint = String(item.qid || item.q || '').toLowerCase();
     const isSeries =
       typeHint.includes('tv') || typeHint.includes('series') || typeHint.includes('mini');
     return {
-      title: item.l || fallbackQuery,
+      title: typeof item.l === 'string' && item.l ? item.l : fallbackQuery,
       year: item.y ? String(item.y) : '',
-      director: item.s || '',
+      director: typeof item.s === 'string' ? item.s : '',
       genre: preferredGenre || (isSeries ? 'Serie' : 'Película'),
-      posterUrl: optimizePosterUrl(rawPoster) || '',
-      synopsis: item.s ? `Reparto: ${item.s}` : '',
+      posterUrl: isSafeHttpsPosterUrl(optimizePosterUrl(rawPoster)),
+      synopsis: typeof item.s === 'string' && item.s ? `Reparto: ${item.s}` : '',
     };
   });
 }
@@ -141,64 +172,14 @@ function isRealBrowserDom(): boolean {
   );
 }
 
-function searchImdbJsonpOnWeb(clean: string, timeoutMs = 5000): Promise<any[] | null> {
-  if (!isRealBrowserDom() || !clean) {
-    return Promise.resolve(null);
-  }
-  const firstChar = clean[0];
-  const cbName = `imdb$${clean}`;
-  const url = `https://sg.media-imdb.com/suggests/${firstChar}/${clean}.json`;
-
-  return new Promise((resolve) => {
-    const win = window as unknown as Record<string, any>;
-    const prevCb = win[cbName];
-    let settled = false;
-    const script = document.createElement('script');
-
-    const cleanup = () => {
-      if (script.parentNode) script.parentNode.removeChild(script);
-      if (prevCb === undefined) {
-        delete win[cbName];
-      } else {
-        win[cbName] = prevCb;
-      }
-    };
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(null);
-    }, timeoutMs);
-
-    win[cbName] = (payload: any) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      cleanup();
-      resolve(Array.isArray(payload?.d) ? payload.d : null);
-    };
-
-    script.async = true;
-    script.src = url;
-    script.onerror = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      cleanup();
-      resolve(null);
-    };
-    document.head.appendChild(script);
-  });
-}
-
 /**
- * Búsqueda inteligente multi-fuente:
- * TMDB (si hay clave) -> IMDb Oficial (JSONP en Web / v3 en Native) -> iTunes MX -> TVMaze
+ * Búsqueda inteligente multi-fuente (solo HTTPS JSON, sin inyección <script> JSONP):
+ * TMDB (si hay clave) -> IMDb v3 (en nativo) -> iTunes MX -> TVMaze
  */
 export async function searchMovieCatalog(
   query: string,
   preferredGenre?: string | null,
+  signal?: AbortSignal,
 ): Promise<CatalogMovieResult[]> {
   const q = query.trim();
   if (q.length < 2) return [];
@@ -206,89 +187,102 @@ export async function searchMovieCatalog(
   // 1. Si hay clave de TMDB configurada en el entorno, intentarla primero
   const tmdbKey = process.env.EXPO_PUBLIC_TMDB_API_KEY;
   if (tmdbKey) {
-    const tmdbData = await fetchJsonWithTimeout(
-      `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(q)}&language=es-MX`,
-    );
+    const tmdbData = (await fetchJsonWithTimeout(
+      `https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(q)}&language=es-MX`,
+      5500,
+      signal,
+    )) as { results?: Array<Record<string, unknown>> } | null;
     if (Array.isArray(tmdbData?.results) && tmdbData.results.length > 0) {
-      return tmdbData.results.slice(0, 8).map((r: any) => ({
-        title: r.title || r.name || q,
+      return tmdbData.results.slice(0, 8).map((r) => ({
+        title: String(r.title || r.name || q),
         year:
           r.release_date || r.first_air_date
             ? String(r.release_date || r.first_air_date).slice(0, 4)
             : '',
         director: '',
         genre: preferredGenre || (r.media_type === 'tv' ? 'Serie' : 'Película'),
-        posterUrl: r.poster_path ? `https://image.tmdb.org/t/p/w185${r.poster_path}` : '',
-        synopsis: r.overview || '',
+        posterUrl: typeof r.poster_path === 'string' && r.poster_path ? `https://image.tmdb.org/t/p/w185${r.poster_path}` : '',
+        synopsis: typeof r.overview === 'string' ? r.overview : '',
       }));
     }
   }
 
-  // 2. Búsqueda oficial global con IMDb Suggestion API (gratuita, sin API key)
+  // 2. Búsqueda oficial global con IMDb Suggestion API en nativo (en Web se salta JSONP para evitar ejecución remota de <script>)
   const clean = cleanImdbSlug(q);
   const isBrowser = isRealBrowserDom();
 
-  if (clean) {
-    if (isBrowser) {
-      // En navegador/Web, v3.sg.media-imdb.com no envía CORS; usar el endpoint JSONP oficial de IMDb
-      const jsonpItems = await searchImdbJsonpOnWeb(clean);
-      if (jsonpItems && jsonpItems.length > 0) {
-        const mapped = mapImdbResults(jsonpItems, q, preferredGenre);
-        if (mapped.length > 0) return mapped;
-      }
-    } else {
-      // En móvil nativo (iOS/Android), probar primero /x/<query> (mejor soporte de acentos/espacios) y luego /<char>/<slug>
-      const encodedUrl = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(q)}.json`;
-      const slugUrl = `https://v3.sg.media-imdb.com/suggestion/${clean[0]}/${clean}.json`;
+  if (clean && !isBrowser) {
+    const encodedUrl = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(q)}.json`;
+    const slugUrl = `https://v3.sg.media-imdb.com/suggestion/${clean[0]}/${clean}.json`;
 
-      const imdbData =
-        (await fetchJsonWithTimeout(encodedUrl)) ||
-        (await fetchJsonWithTimeout(slugUrl));
+    const imdbData = (
+      (await fetchJsonWithTimeout(encodedUrl, 5500, signal)) ||
+      (await fetchJsonWithTimeout(slugUrl, 5500, signal))
+    ) as { d?: unknown[] } | null;
 
-      if (Array.isArray(imdbData?.d)) {
-        const mapped = mapImdbResults(imdbData.d, q, preferredGenre);
-        if (mapped.length > 0) return mapped;
-      }
+    if (Array.isArray(imdbData?.d)) {
+      const mapped = mapImdbResults(imdbData.d, q, preferredGenre);
+      if (mapped.length > 0) return mapped;
     }
   }
 
-  // 3. Fallback con Apple iTunes Search (CORS habilitado, títulos y sinopsis en español MX)
-  const itunesData = await fetchJsonWithTimeout(
+  // 3. Fallback con Apple iTunes Search (CORS habilitado en HTTPS, títulos y sinopsis en español MX)
+  const itunesData = (await fetchJsonWithTimeout(
     `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=MX&limit=25`,
-  );
+    5500,
+    signal,
+  )) as { results?: Array<Record<string, unknown>> } | null;
   if (Array.isArray(itunesData?.results) && itunesData.results.length > 0) {
     const movies = itunesData.results.filter(
-      (item: any) => item?.kind === 'feature-movie' && item?.trackName,
+      (item) => item?.kind === 'feature-movie' && typeof item?.trackName === 'string',
     );
     if (movies.length > 0) {
-      return movies.slice(0, 8).map((item: any) => ({
+      return movies.slice(0, 8).map((item) => ({
         title: String(item.trackName),
         year: item.releaseDate ? String(item.releaseDate).slice(0, 4) : '',
         director: item.artistName ? String(item.artistName) : '',
         genre: preferredGenre || (item.primaryGenreName ? String(item.primaryGenreName) : 'Película'),
-        posterUrl: optimizePosterUrl(item.artworkUrl100 || item.artworkUrl60) || '',
+        posterUrl: isSafeHttpsPosterUrl(
+          optimizePosterUrl(
+            typeof item.artworkUrl100 === 'string'
+              ? item.artworkUrl100
+              : typeof item.artworkUrl60 === 'string'
+                ? item.artworkUrl60
+                : undefined,
+          ),
+        ),
         synopsis: String(item.longDescription || item.shortDescription || '').trim(),
       }));
     }
   }
 
   // 4. Fallback adicional con TVMaze (series y programas de TV)
-  const tvData = await fetchJsonWithTimeout(
+  const tvData = (await fetchJsonWithTimeout(
     `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`,
-  );
+    5500,
+    signal,
+  )) as Array<{ show?: Record<string, unknown> }> | null;
   if (Array.isArray(tvData) && tvData.length > 0) {
-    return tvData.slice(0, 6).map((item: any) => {
+    return tvData.slice(0, 6).map((item) => {
       const show = item.show || {};
       const year = show.premiered ? String(show.premiered).slice(0, 4) : '';
       const cleanSummary = show.summary
         ? String(show.summary).replace(/<[^>]*>/g, '').trim()
         : '';
+      const imageObj = show.image && typeof show.image === 'object' ? (show.image as Record<string, unknown>) : null;
+      const rawImg =
+        typeof imageObj?.medium === 'string'
+          ? imageObj.medium
+          : typeof imageObj?.original === 'string'
+            ? imageObj.original
+            : '';
+      const genres = Array.isArray(show.genres) ? show.genres : [];
       return {
-        title: show.name || q,
+        title: typeof show.name === 'string' && show.name ? show.name : q,
         year,
         director: '',
-        genre: preferredGenre || (show.genres && show.genres[0]) || 'Serie',
-        posterUrl: show.image?.medium || show.image?.original || '',
+        genre: preferredGenre || (typeof genres[0] === 'string' ? genres[0] : 'Serie'),
+        posterUrl: isSafeHttpsPosterUrl(rawImg),
         synopsis: cleanSummary,
       };
     });
