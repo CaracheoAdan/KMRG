@@ -3,13 +3,14 @@ import {
   StyleSheet,
   Text,
   View,
-  TouchableOpacity,
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
 import { AvatarCircle, PressableScale } from './ui/Kit';
+import { IconButton } from './ui/IconButton';
+import { Chip } from './ui/Chip';
+import { NumberTicker } from './ui/NumberTicker';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { calculateTimeTogether } from '../services/StorageService';
@@ -18,7 +19,7 @@ import { ProfileSettingsModal } from './ProfileSettingsModal';
 import { useCoupleFeatures } from '../contexts/CoupleFeaturesContext';
 import { subscribeSyncOutbox } from '../services/SyncOutboxService';
 import { flushCoupleSyncOutbox } from '../services/CoupleSyncService';
-import { FONTS, MIN_TOUCH, RADII, SPACING, TYPE_SCALE } from '../theme/designSystem';
+import { FONT_FAMILY, MIN_TOUCH, RADII, SPACE, TYPE_SCALE } from '../theme/designSystem';
 
 interface AppHeaderProps {
   /** Se mantiene por compatibilidad; la racha ahora sale de una única fuente de datos. */
@@ -80,153 +81,121 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const partnerFallbackBg =
     partnerRole === 'Karla'
       ? isDark
-        ? 'rgba(236, 72, 153, 0.22)'
-        : '#fdf2f8'
+        ? 'rgba(194, 65, 91, 0.22)'
+        : '#FBEAEF'
       : isDark
-        ? 'rgba(56, 189, 248, 0.22)'
-        : '#f0f9ff';
+        ? 'rgba(75, 123, 156, 0.22)'
+        : '#EAF2F7';
   const partnerFallbackText =
     partnerRole === 'Karla'
       ? isDark
-        ? '#f9a8d4'
-        : '#be185d'
+        ? '#F9A8B8'
+        : '#9F2B44'
       : isDark
-        ? '#7dd3fc'
-        : '#0369a1';
+        ? '#93C5E6'
+        : '#355E7A';
 
   return (
-    <LinearGradient
-      colors={[
-        colors.background,
-        isDark ? `${colors.primary}12` : `${colors.primary}06`,
-      ]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
+    <View
       style={[
         styles.headerContainer,
         {
-          borderBottomColor: `${colors.border}80`,
-          paddingTop: SPACING.xs,
+          borderBottomColor: colors.hairline,
+          paddingTop: SPACE[2],
         },
       ]}
     >
       <View style={styles.topRow}>
         <View style={styles.brandGroup}>
-          <TouchableOpacity
+          <IconButton
+            icon="menu"
+            variant="tinted"
+            size={44}
+            iconSize={19}
+            iconColor={colors.primary}
+            badge={hasPendingSidebarNotice}
             onPress={openSidebar}
-            activeOpacity={0.7}
-            style={[
-              styles.sidebarBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-            accessibilityRole="button"
             accessibilityLabel="Abrir barra lateral de Nuestro Rincón"
-          >
-            <Ionicons name="menu" size={19} color={colors.primary} />
-            {hasPendingSidebarNotice && (
-              <View
-                style={[styles.sidebarUnreadDot, { borderColor: colors.surface }]}
-              />
-            )}
-          </TouchableOpacity>
+          />
 
           <View style={styles.brand}>
             <View style={styles.titleWithEmblem}>
-              <Text style={[styles.brandTitle, { color: colors.primary }]}>KMRG</Text>
-              <View style={[styles.brandHeartBadge, { backgroundColor: `${colors.primary}18` }]}>
+              <Text style={[styles.brandTitle, { color: colors.text }]}>KMRG</Text>
+              <View style={[styles.brandHeartBadge, { backgroundColor: colors.accentSoft }]}>
                 <Ionicons name="heart" size={10} color={colors.primary} />
               </View>
             </View>
-            <Text style={[styles.brandSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-              {karlaName} & {javierName} • {timeTogether.totalDays}d
-            </Text>
+            <View style={styles.subtitleRow}>
+              <Text
+                style={[styles.brandSubtitle, { color: colors.textSecondary }]}
+                numberOfLines={1}
+              >
+                {karlaName} & {javierName} ·{' '}
+              </Text>
+              <NumberTicker
+                value={timeTogether.totalDays}
+                suffix="d"
+                style={[styles.brandSubtitle, { color: colors.textSecondary }]}
+              />
+            </View>
           </View>
         </View>
 
         <View style={styles.rightActions}>
           {pendingSyncCount > 0 ? (
-            <PressableScale
-              onPress={() => void handleManualSyncOutbox()}
-              accessibilityLabel={`${pendingSyncCount} cambios pendientes de sincronizar. Toca para reintentar`}
-              style={[
-                styles.streakBadge,
-                {
-                  backgroundColor: isDark ? 'rgba(14, 165, 233, 0.2)' : '#e0f2fe',
-                  borderColor: isDark ? 'rgba(14, 165, 233, 0.45)' : '#7dd3fc',
-                },
-              ]}
-              scaleTo={0.94}
-            >
-              {isSyncingOutbox ? (
-                <ActivityIndicator size="small" color="#0284c7" />
-              ) : (
-                <>
-                  <Ionicons name="cloud-upload-outline" size={14} color="#0284c7" />
-                  <Text style={[styles.streakText, { color: isDark ? '#7dd3fc' : '#0369a1' }]}>
-                    {pendingSyncCount}
-                  </Text>
-                </>
-              )}
-            </PressableScale>
+            isSyncingOutbox ? (
+              <View style={[styles.syncSpinnerPill, { backgroundColor: colors.surfaceAlt, borderColor: colors.hairline }]}>
+                <ActivityIndicator size="small" color={colors.warning} />
+              </View>
+            ) : (
+              <Chip
+                tone="warning"
+                icon="cloud-upload-outline"
+                label={`${pendingSyncCount}`}
+                numeric
+                onPress={() => void handleManualSyncOutbox()}
+                accessibilityLabel={`${pendingSyncCount} cambios pendientes de sincronizar. Toca para reintentar`}
+              />
+            )
           ) : null}
 
           {onRefresh ? (
-            <TouchableOpacity
-              onPress={onRefresh}
-              disabled={isRefreshing}
-              activeOpacity={0.7}
-              hitSlop={6}
-              style={[
-                styles.sidebarBtn,
-                { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Recargar página"
-            >
-              {isRefreshing ? (
+            isRefreshing ? (
+              <View style={styles.refreshSpinnerWrap}>
                 <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Ionicons name="refresh" size={16} color={colors.textSecondary} />
-              )}
-            </TouchableOpacity>
+              </View>
+            ) : (
+              <IconButton
+                icon="refresh"
+                variant="plain"
+                size={44}
+                iconSize={17}
+                iconColor={colors.textSecondary}
+                onPress={onRefresh}
+                accessibilityLabel="Recargar página"
+              />
+            )
           ) : null}
 
-          <TouchableOpacity
+          <IconButton
+            icon="search"
+            variant="plain"
+            size={44}
+            iconSize={18}
+            iconColor={colors.textSecondary}
             onPress={() => openFeature('global_search')}
-            activeOpacity={0.7}
-            hitSlop={6}
-            style={[
-              styles.sidebarBtn,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-            accessibilityRole="button"
             accessibilityLabel="Buscar en cartas, fotos, cine y recuerdos"
-          >
-            <Ionicons name="search" size={17} color={colors.textSecondary} />
-          </TouchableOpacity>
+          />
 
-          <PressableScale
+          <Chip
+            tone="warning"
+            icon="flame"
+            label={`${streak}d`}
+            numeric
             onPress={() => setIsWrappedOpen(true)}
             accessibilityLabel={`Racha activa de ${streak} días. Toca para abrir Nuestro Resumen`}
-            style={[
-              styles.streakBadge,
-              {
-                backgroundColor: isDark ? 'rgba(245, 158, 11, 0.18)' : '#fffbeb',
-                borderColor: isDark ? 'rgba(245, 158, 11, 0.36)' : '#fde68a',
-              },
-            ]}
-            scaleTo={0.94}
-          >
-            <Ionicons name="flame" size={14} color={colors.warning} />
-            <Text
-              style={[
-                styles.streakText,
-                { color: isDark ? '#fbbf24' : '#b45309' },
-              ]}
-            >
-              {streak}d
-            </Text>
-          </PressableScale>
+            style={styles.streakChip}
+          />
 
           {rightAction ? (
             rightAction
@@ -239,7 +208,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 styles.profilePill,
                 {
                   backgroundColor: isDark ? colors.surfaceAlt : colors.surface,
-                  borderColor: `${colors.primary}38`,
+                  borderColor: colors.hairline,
                 },
               ]}
               scaleTo={0.96}
@@ -261,7 +230,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   name={myDisplayName}
                   bgColor={colors.primary}
                   textColor={colors.primaryOn}
-                  borderColor={colors.primary}
+                  borderColor={colors.hairline}
                   borderWidth={1.5}
                   fontSize={11}
                   style={styles.activeStackedAvatar}
@@ -289,15 +258,16 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         streak={streak}
         daysTogether={timeTogether.totalDays}
       />
-    </LinearGradient>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   headerContainer: {
-    paddingHorizontal: SPACING.sm,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: SPACE[3],
+    paddingBottom: SPACE[2],
+    borderBottomWidth: 1,
+    backgroundColor: 'transparent',
   },
   topRow: {
     flexDirection: 'row',
@@ -308,38 +278,17 @@ const styles = StyleSheet.create({
   brandGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: SPACE[2],
     flex: 1,
     minWidth: 0,
-    paddingRight: 6,
-  },
-  sidebarBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    flexShrink: 0,
-  },
-  sidebarUnreadDot: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    backgroundColor: '#ec4899',
+    paddingRight: 4,
   },
   brand: { flex: 1, minWidth: 0 },
   titleWithEmblem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   brandTitle: {
     fontSize: 18,
-    fontWeight: '800',
-    fontFamily: FONTS.serif,
-    letterSpacing: 2,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: 1.6,
   },
   brandHeartBadge: {
     width: 17,
@@ -348,25 +297,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandSubtitle: { ...TYPE_SCALE.caption, fontSize: 11, fontWeight: '600', marginTop: -1 },
-  rightActions: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0 },
-  streakBadge: {
+  subtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    height: 34,
+    marginTop: -1,
+  },
+  brandSubtitle: {
+    ...TYPE_SCALE.caption,
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sansMedium,
+    flexShrink: 1,
+  },
+  rightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  refreshSpinnerWrap: {
+    width: MIN_TOUCH,
+    height: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  syncSpinnerPill: {
+    height: 32,
+    paddingHorizontal: SPACE[3],
     borderRadius: RADII.pill,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  streakText: { fontSize: 12, fontWeight: '800' },
+  streakChip: {
+    minHeight: 34,
+    paddingHorizontal: 9,
+  },
   profilePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingLeft: 4,
     paddingRight: 7,
-    height: 34,
+    height: 36,
+    minHeight: 36,
     borderRadius: RADII.pill,
     borderWidth: 1,
   },
@@ -377,5 +350,4 @@ const styles = StyleSheet.create({
   activeStackedAvatar: {
     marginLeft: -8,
   },
-  profileText: { fontSize: 12.5, fontWeight: '700', flexShrink: 1 },
 });

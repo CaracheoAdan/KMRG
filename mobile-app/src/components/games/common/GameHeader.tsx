@@ -13,6 +13,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../../ui/Icon';
 import { GameIconId, GameVectorIcon } from './GameCustomIcons';
 import { GAMES_THEME, triggerGameHaptic } from '../../../theme/gamesTheme';
+import { FONT_FAMILY } from '../../../theme/designSystem';
 import {
   isGameSoundsEnabled,
   subscribeGameSoundsEnabled,
@@ -22,11 +23,7 @@ import { UserProfile } from '../../../types';
 import { useProfile } from '../../../contexts/ProfileContext';
 import { useTheme } from '../../../contexts/ThemeContext';
 
-const SERIF_FONT = Platform.select({
-  ios: 'Georgia',
-  android: 'serif',
-  default: 'Georgia, serif',
-});
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 interface GameHeaderProps {
   gameId?: GameIconId;
@@ -98,12 +95,12 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
         Animated.timing(pulseAnim, {
           toValue: 1.1,
           duration: 800,
-          useNativeDriver: true,
+          useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
           duration: 800,
-          useNativeDriver: true,
+          useNativeDriver: Platform.OS !== 'web',
         }),
       ])
     );
@@ -117,8 +114,8 @@ export const GameHeader: React.FC<GameHeaderProps> = ({
     currentTurnPlayer === 'Javier' || currentTurnPlayer === 'b';
 
   const headerGradientColors: readonly [string, string] = isDark
-    ? ['#231a32', '#141020']
-    : [accentColor, `${accentColor}DD`];
+    ? [colors.surfaceElevated, colors.surface]
+    : [accentColor, colors.primaryDark];
 
   if (simplifiedHeader) {
     return (
@@ -563,8 +560,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   gameTitleText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 16,
     fontFamily: SERIF_FONT,
   },
   turnPill: {
@@ -655,8 +651,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   gameTitleTextSimple: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 17,
     fontFamily: SERIF_FONT,
   },
   headerResetPill: {

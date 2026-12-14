@@ -8,7 +8,6 @@ import {
   Modal,
   TextInput,
   Switch,
-  ActivityIndicator,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
@@ -16,10 +15,18 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from './ui/Icon';
-import { AvatarCircle, PressableScale } from './ui/Kit';
+import { AvatarCircle, PrimaryButton } from './ui/Kit';
+import { IconButton } from './ui/IconButton';
+import { BottomSheet } from './ui/BottomSheet';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { FONTS, RADII, SPACING, TYPE_SCALE } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+} from '../theme/designSystem';
 
 export interface ProfileSettingsModalProps {
   visible: boolean;
@@ -156,20 +163,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalBackdrop}
+          style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}
         >
           <View
             style={[
               styles.modalCard,
+              elevation(3, colors),
               {
                 backgroundColor: isDark ? colors.surface : colors.background,
-                borderColor: colors.border,
+                borderColor: colors.hairline,
               },
             ]}
           >
             {/* Hero Banner Editorial a Color Completo */}
             <LinearGradient
-              colors={isDark ? ['#231a32', '#141020'] : [colors.primary, colors.primaryDark]}
+              colors={
+                isDark
+                  ? [colors.surfaceElevated, colors.surfaceAlt]
+                  : [colors.primary, colors.primaryDark]
+              }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.coupleHeroTopBanner}
@@ -180,19 +192,25 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <Text
                     style={[
                       TYPE_SCALE.title,
-                      { color: '#ffffff', fontSize: 21, fontFamily: FONTS.serif },
+                      { color: '#ffffff', fontFamily: FONT_FAMILY.display },
                     ]}
                   >
                     Perfil y Ajustes
                   </Text>
                 </View>
-                <TouchableOpacity
+                <IconButton
+                  icon="close"
                   onPress={onClose}
-                  style={styles.closeBtnLight}
+                  variant="glass"
+                  size={44}
+                  iconSize={18}
+                  iconColor="#ffffff"
                   accessibilityLabel="Cerrar modal"
-                >
-                  <Ionicons name="close" size={18} color="#ffffff" />
-                </TouchableOpacity>
+                  style={{
+                    backgroundColor: 'rgba(255,255,255,0.2)',
+                    borderColor: 'rgba(255,255,255,0.28)',
+                  }}
+                />
               </View>
 
               <View style={styles.coupleHeroCenter}>
@@ -235,7 +253,10 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     setTimeout(onOpenWrapped, 220);
                   }}
                   activeOpacity={0.8}
-                  style={styles.coupleHeroStatsRow}
+                  style={[
+                    styles.coupleHeroStatsRow,
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                  ]}
                 >
                   <View style={styles.coupleHeroStatChipLight}>
                     <Ionicons name="flame" size={12} color="#fde047" />
@@ -263,13 +284,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               <View
                 style={[
                   styles.profileCard,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  elevation(1, colors),
+                  { backgroundColor: colors.surface, borderColor: colors.hairline },
                 ]}
               >
                 <TouchableOpacity
                   onPress={() => setIsPhotoSheetOpen(true)}
                   activeOpacity={0.85}
-                  style={styles.avatarTapWrapper}
+                  style={[
+                    styles.avatarTapWrapper,
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                  ]}
                   accessibilityLabel="Opciones de foto de perfil"
                 >
                   <AvatarCircle
@@ -324,7 +349,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     </Text>
                     <TouchableOpacity
                       onPress={() => setIsEditingMyName(true)}
-                      style={[styles.inlinePencilBtn, { backgroundColor: colors.surfaceAlt }]}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      style={[
+                        styles.inlinePencilBtn,
+                        { backgroundColor: colors.surfaceAlt },
+                        Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                      ]}
                       accessibilityLabel="Editar nombre"
                     >
                       <Ionicons name="pencil" size={13} color={colors.textSecondary} />
@@ -332,7 +362,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   </View>
                 )}
 
-                <View style={[styles.roleBadge, { backgroundColor: `${colors.primary}15` }]}>
+                <View style={[styles.roleBadge, { backgroundColor: colors.accentSoft }]}>
                   <Ionicons name="person" size={11} color={colors.primary} />
                   <Text style={[styles.roleBadgeText, { color: colors.primary }]}>
                     {currentProfile === 'Karla'
@@ -346,7 +376,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               <View
                 style={[
                   styles.partnerCard,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  elevation(1, colors),
+                  { backgroundColor: colors.surface, borderColor: colors.hairline },
                 ]}
               >
                 <View style={styles.partnerCardLeft}>
@@ -408,7 +439,12 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 {!isEditingPartnerName && (
                   <TouchableOpacity
                     onPress={() => setIsEditingPartnerName(true)}
-                    style={[styles.inlinePencilBtn, { backgroundColor: colors.surfaceAlt }]}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    style={[
+                      styles.inlinePencilBtn,
+                      { backgroundColor: colors.surfaceAlt },
+                      Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                    ]}
                     accessibilityLabel="Editar apodo de tu pareja"
                   >
                     <Ionicons name="pencil" size={13} color={colors.textSecondary} />
@@ -420,7 +456,8 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
               <View
                 style={[
                   styles.settingsCard,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  elevation(1, colors),
+                  { backgroundColor: colors.surface, borderColor: colors.hairline },
                 ]}
               >
                 <TouchableOpacity
@@ -428,10 +465,13 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                     onClose();
                     setTimeout(openThemeModal, 220);
                   }}
-                  style={styles.settingItemRow}
+                  style={[
+                    styles.settingItemRow,
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                  ]}
                   activeOpacity={0.7}
                 >
-                  <View style={[styles.settingIconBox, { backgroundColor: `${colors.primary}18` }]}>
+                  <View style={[styles.settingIconBox, { backgroundColor: colors.accentSoft }]}>
                     <Ionicons name="color-palette" size={18} color={colors.primary} />
                   </View>
                   <View style={styles.settingTextGroup}>
@@ -445,14 +485,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
 
-                <View style={[styles.settingDivider, { backgroundColor: colors.border }]} />
+                <View style={[styles.settingDivider, { backgroundColor: colors.hairline }]} />
 
                 <TouchableOpacity
                   onPress={() => {
                     onClose();
                     setTimeout(onOpenWrapped, 220);
                   }}
-                  style={styles.settingItemRow}
+                  style={[
+                    styles.settingItemRow,
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                  ]}
                   activeOpacity={0.7}
                 >
                   <View
@@ -478,7 +521,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                   <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
 
-                <View style={[styles.settingDivider, { backgroundColor: colors.border }]} />
+                <View style={[styles.settingDivider, { backgroundColor: colors.hairline }]} />
 
                 <View style={styles.settingItemRow}>
                   <View
@@ -508,32 +551,23 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
                 </View>
               </View>
 
-              <PressableScale
+              <PrimaryButton
+                label="Guardar cambios"
+                icon="checkmark-circle"
                 onPress={() => void handleSaveProfileChanges()}
-                disabled={isSaving}
-                style={[
-                  styles.saveBtnCompact,
-                  { backgroundColor: colors.primary, opacity: isSaving ? 0.7 : 1 },
-                ]}
-              >
-                {isSaving ? (
-                  <ActivityIndicator size="small" color={colors.primaryOn} />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark-circle" size={16} color={colors.primaryOn} />
-                    <Text style={[styles.saveBtnText, { color: colors.primaryOn }]}>
-                      Guardar cambios
-                    </Text>
-                  </>
-                )}
-              </PressableScale>
+                loading={isSaving}
+                style={{ marginTop: 14 }}
+              />
 
               <TouchableOpacity
                 onPress={() => {
                   onClose();
                   void logout();
                 }}
-                style={styles.logoutTextBtn}
+                style={[
+                  styles.logoutTextBtn,
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                ]}
                 activeOpacity={0.7}
               >
                 <Ionicons name="log-out-outline" size={16} color={colors.danger} />
@@ -547,87 +581,75 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       </Modal>
 
       {/* MINI BOTTOM SHEET: FOTO DE PERFIL */}
-      <Modal
+      <BottomSheet
         visible={isPhotoSheetOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsPhotoSheetOpen(false)}
+        onClose={() => setIsPhotoSheetOpen(false)}
+        title="Foto de perfil"
+        icon="camera-outline"
+        scroll={false}
       >
         <TouchableOpacity
-          style={styles.sheetBackdrop}
-          activeOpacity={1}
-          onPress={() => setIsPhotoSheetOpen(false)}
+          style={[
+            styles.sheetOptionBtn,
+            Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+          ]}
+          onPress={() => {
+            setIsPhotoSheetOpen(false);
+            void handlePickAvatar();
+          }}
+          activeOpacity={0.7}
         >
-          <View
-            style={[
-              styles.photoSheetCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <View style={[styles.sheetHandle, { backgroundColor: colors.border }]} />
-            <Text style={[styles.photoSheetTitle, { color: colors.text }]}>Foto de perfil</Text>
-
-            <TouchableOpacity
-              style={styles.sheetOptionBtn}
-              onPress={() => {
-                setIsPhotoSheetOpen(false);
-                void handlePickAvatar();
-              }}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.sheetIconCircle, { backgroundColor: `${colors.primary}15` }]}>
-                <Ionicons name="camera" size={18} color={colors.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.sheetOptionText, { color: colors.text }]}>Cambiar foto</Text>
-                <Text style={[styles.sheetOptionSub, { color: colors.textSecondary }]}>
-                  Elegir desde tu galería de fotos
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
-
-            {myAvatarDraft && (
-              <TouchableOpacity
-                style={styles.sheetOptionBtn}
-                onPress={() => {
-                  setIsPhotoSheetOpen(false);
-                  setMyAvatarDraft(null);
-                }}
-                activeOpacity={0.7}
-              >
-                <View
-                  style={[
-                    styles.sheetIconCircle,
-                    { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#fee2e2' },
-                  ]}
-                >
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.sheetOptionText, { color: colors.danger }]}>
-                    Eliminar foto actual
-                  </Text>
-                  <Text style={[styles.sheetOptionSub, { color: colors.textSecondary }]}>
-                    Volver a la inicial de tu nombre
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-              </TouchableOpacity>
-            )}
-
-            <TouchableOpacity
-              style={[styles.sheetCancelBtn, { backgroundColor: colors.surfaceAlt }]}
-              onPress={() => setIsPhotoSheetOpen(false)}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.sheetCancelText, { color: colors.textSecondary }]}>
-                Cancelar
-              </Text>
-            </TouchableOpacity>
+          <View style={[styles.sheetIconCircle, { backgroundColor: colors.accentSoft }]}>
+            <Ionicons name="camera" size={18} color={colors.primary} />
           </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.sheetOptionText, { color: colors.text }]}>Cambiar foto</Text>
+            <Text style={[styles.sheetOptionSub, { color: colors.textSecondary }]}>
+              Elegir desde tu galería de fotos
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
         </TouchableOpacity>
-      </Modal>
+
+        {myAvatarDraft && (
+          <TouchableOpacity
+            style={[
+              styles.sheetOptionBtn,
+              Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+            ]}
+            onPress={() => {
+              setIsPhotoSheetOpen(false);
+              setMyAvatarDraft(null);
+            }}
+            activeOpacity={0.7}
+          >
+            <View
+              style={[
+                styles.sheetIconCircle,
+                { backgroundColor: isDark ? 'rgba(239, 68, 68, 0.2)' : '#fee2e2' },
+              ]}
+            >
+              <Ionicons name="trash-outline" size={18} color={colors.danger} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sheetOptionText, { color: colors.danger }]}>
+                Eliminar foto actual
+              </Text>
+              <Text style={[styles.sheetOptionSub, { color: colors.textSecondary }]}>
+                Volver a la inicial de tu nombre
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
+        )}
+
+        <PrimaryButton
+          label="Cancelar"
+          variant="ghost"
+          onPress={() => setIsPhotoSheetOpen(false)}
+          style={{ marginTop: SPACE[3] }}
+        />
+      </BottomSheet>
     </>
   );
 };
@@ -635,23 +657,17 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15, 15, 20, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.sm,
+    padding: SPACE[3],
   },
   modalCard: {
     width: '100%',
-    maxWidth: 400,
+    maxWidth: 420,
     maxHeight: '92%',
-    borderRadius: 28,
-    borderWidth: 1,
+    borderRadius: RADII.xl,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.25,
-    shadowRadius: 30,
-    elevation: 16,
   },
   coupleHeroTopBanner: {
     width: '100%' as const,
@@ -667,20 +683,10 @@ const styles = StyleSheet.create({
   },
   modalEyebrowLight: {
     fontSize: 10,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
     letterSpacing: 1.5,
     color: 'rgba(255,255,255,0.82)',
     marginBottom: 1,
-  },
-  closeBtnLight: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.32)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   coupleHeroCenter: {
     alignItems: 'center',
@@ -698,7 +704,8 @@ const styles = StyleSheet.create({
   },
   coupleHeroStatTextLight: {
     fontSize: 11,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
+    fontVariant: ['tabular-nums'],
     color: '#ffffff',
   },
   coupleHeroAvatars: {
@@ -718,9 +725,8 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   coupleHeroNames: {
-    fontSize: 16,
-    fontWeight: '800',
-    fontFamily: FONTS.serif,
+    fontSize: 17,
+    fontFamily: FONT_FAMILY.display,
     marginBottom: 8,
   },
   coupleHeroStatsRow: {
@@ -741,18 +747,14 @@ const styles = StyleSheet.create({
   },
   coupleHeroStatText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
+    fontVariant: ['tabular-nums'],
   },
   profileCard: {
-    borderRadius: 18,
+    borderRadius: RADII.md,
     padding: 16,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
   },
   avatarTapWrapper: {
     marginBottom: 8,
@@ -777,13 +779,13 @@ const styles = StyleSheet.create({
   },
   centeredProfileName: {
     fontSize: 18,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
     textAlign: 'center',
   },
   inlinePencilBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -798,17 +800,17 @@ const styles = StyleSheet.create({
   inlineInput: {
     flex: 1,
     borderWidth: 1.5,
-    borderRadius: 10,
+    borderRadius: RADII.xs,
     paddingHorizontal: 10,
     paddingVertical: 5,
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
     textAlign: 'center',
   },
   inlineConfirmBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -816,28 +818,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: RADII.pill,
     marginTop: 6,
   },
   roleBadgeText: {
     fontSize: 10.5,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   partnerCard: {
-    borderRadius: 18,
+    borderRadius: RADII.md,
     padding: 12,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
   },
   partnerCardLeft: {
     flexDirection: 'row',
@@ -862,7 +859,7 @@ const styles = StyleSheet.create({
   },
   partnerNameText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
     marginTop: 1,
   },
   inlineEditRowSmall: {
@@ -875,33 +872,29 @@ const styles = StyleSheet.create({
   inlineInputSmall: {
     flex: 1,
     borderWidth: 1.5,
-    borderRadius: 8,
+    borderRadius: RADII.xs,
     paddingHorizontal: 8,
     paddingVertical: 3,
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   inlineConfirmBtnSmall: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   settingsCard: {
-    borderRadius: 18,
-    borderWidth: 1,
+    borderRadius: RADII.md,
+    borderWidth: StyleSheet.hairlineWidth,
     marginTop: 10,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
   },
   settingItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 54,
     paddingHorizontal: 14,
     paddingVertical: 11,
     gap: 12,
@@ -909,7 +902,7 @@ const styles = StyleSheet.create({
   settingIconBox: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: RADII.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -917,74 +910,37 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   settingTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   settingSubtitle: {
-    fontSize: 10.5,
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sans,
     marginTop: 1,
   },
   settingDivider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 60,
   },
-  saveBtnCompact: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    height: 42,
-    borderRadius: 14,
-    marginTop: 12,
-  },
-  saveBtnText: {
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
   logoutTextBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 44,
     gap: 6,
     paddingVertical: 10,
-    marginTop: 2,
+    marginTop: 4,
   },
   logoutTextPlain: {
     fontSize: 12.5,
-    fontWeight: '700',
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  photoSheetCard: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 28,
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  photoSheetTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 14,
-    textAlign: 'center',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   sheetOptionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 56,
     gap: 12,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
   sheetIconCircle: {
     width: 38,
@@ -995,21 +951,11 @@ const styles = StyleSheet.create({
   },
   sheetOptionText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   sheetOptionSub: {
-    fontSize: 11,
+    fontSize: 11.5,
+    fontFamily: FONT_FAMILY.sans,
     marginTop: 1,
-  },
-  sheetCancelBtn: {
-    marginTop: 12,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetCancelText: {
-    fontSize: 14,
-    fontWeight: '700',
   },
 });

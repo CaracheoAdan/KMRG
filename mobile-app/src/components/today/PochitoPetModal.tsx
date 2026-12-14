@@ -1,21 +1,43 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  Animated,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
+  Animated as RNAnimated,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
+import { BottomSheet } from '../ui/BottomSheet';
+import { Celebration } from '../ui/Celebration';
+import { Chip } from '../ui/Chip';
+import { IconButton } from '../ui/IconButton';
+import { PressableScale, PrimaryButton, useReducedMotion } from '../ui/Kit';
+import { NumberTicker } from '../ui/NumberTicker';
 import { PochitoBear } from '../PochitoBear';
 import { HeartbeatHeatmap } from '../HeartbeatHeatmap';
-import type { ThemePalette } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../../theme/designSystem';
+import { SPRINGS } from '../../theme/motion';
+import { triggerLightTap, triggerSelection, triggerSoftSuccess } from '../../utils/haptics';
 import type { HomeState, PetAccessoryType, UserProfile } from '../../types';
 
 export interface PetInfoView {
@@ -52,8 +74,8 @@ export interface PochitoPetModalProps {
   petNameDraft: string;
   setPetNameDraft: (v: string) => void;
   onSavePetName: () => Promise<void>;
-  petBounce: Animated.Value;
-  heartScale: Animated.Value;
+  petBounce: RNAnimated.Value;
+  heartScale: RNAnimated.Value;
   isPetTickled: boolean;
   onTriggerPetTickle: () => void;
   petCustomSpeech: string | null;
@@ -117,6 +139,68 @@ function getAccessoryDisplayLabel(accessory?: PetAccessoryType): string {
   }
 }
 
+const FLOATING_HEART_SPECS = [
+  { dx: -38, dy: -66, size: 16, delay: 0 },
+  { dx: -14, dy: -82, size: 19, delay: 50 },
+  { dx: 18, dy: -74, size: 15, delay: 90 },
+  { dx: 42, dy: -58, size: 14, delay: 130 },
+  { dx: 0, dy: -94, size: 18, delay: 170 },
+];
+
+const FloatingPetHeart: React.FC<{
+  spec: (typeof FLOATING_HEART_SPECS)[number];
+  burstId: number;
+  color: string;
+}> = ({ spec, burstId, color }) => {
+  const ty = useSharedValue(0);
+  const tx = useSharedValue(0);
+  const scale = useSharedValue(0);
+  const opacity = useSharedValue(0);
+
+  useEffect(() => {
+    if (burstId <= 0) return;
+    ty.value = 0;
+    tx.value = 0;
+    scale.value = 0.4;
+    opacity.value = 0;
+
+    tx.value = withDelay(spec.delay, withSpring(spec.dx, SPRINGS.gentle));
+    ty.value = withDelay(
+      spec.delay,
+      withTiming(spec.dy, { duration: 820, easing: Easing.out(Easing.cubic) }),
+    );
+    scale.value = withDelay(
+      spec.delay,
+      withSequence(
+        withSpring(1.15, SPRINGS.bouncy),
+        withTiming(0.7, { duration: 480 }),
+      ),
+    );
+    opacity.value = withDelay(
+      spec.delay,
+      withSequence(
+        withTiming(1, { duration: 140 }),
+        withDelay(360, withTiming(0, { duration: 320 })),
+      ),
+    );
+  }, [burstId, spec, ty, tx, scale, opacity]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [
+      { translateX: tx.value },
+      { translateY: ty.value },
+      { scale: scale.value },
+    ],
+  }));
+
+  return (
+    <Animated.View pointerEvents="none" style={[localStyles.floatingHeart, animStyle]}>
+      <Ionicons name="heart" size={spec.size} color={color} />
+    </Animated.View>
+  );
+};
+
 export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
   ({
     visible,
@@ -141,512 +225,716 @@ export const PochitoPetModal: React.FC<PochitoPetModalProps> = React.memo(
     onSelectAccessory,
     onHeartPress,
   }) => {
+    const reducedMotion = useReducedMotion();
+    const [squashCount, setSquashCount] = useState(0);
+    const [heartBurst, setHeartBurst] = useState(0);
+    const [levelCelebration, setLevelCelebration] = useState(0);
+    const prevLevelRef = useRef(petInfo.level);
+
+    useEffect(() => {
+      if (visible && petInfo.level > prevLevelRef.current) {
+        setLevelCelebration((c) => c + 1);
+      }
+      prevLevelRef.current = petInfo.level;
+    }, [visible, petInfo.level]);
+
+    const triggerSquashAndHearts = () => {
+      setSquashCount((c) => c + 1);
+      if (!reducedMotion) {
+        setHeartBurst((c) => c + 1);
+      }
+    };
+
+    const headerContent = (
+      <View style={localStyles.headerRow}>
+        <View style={localStyles.headerLeft}>
+          <View
+            style={[
+              localStyles.headerBearBox,
+              {
+                backgroundColor: colors.accentSoft,
+                borderColor: `${primaryColor}35`,
+              },
+            ]}
+          >
+            <PochitoBear mood={petInfo.mood} size="sm" accessory={petInfo.accessory} />
+          </View>
+
+          {isEditingPetName ? (
+            <View style={localStyles.editNameRow}>
+              <TextInput
+                value={petNameDraft}
+                onChangeText={setPetNameDraft}
+                maxLength={18}
+                style={[
+                  localStyles.nameInput,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.hairline,
+                    color: colors.text,
+                  },
+                ]}
+                autoFocus
+              />
+              <IconButton
+                icon="checkmark"
+                variant="solid"
+                size={44}
+                iconSize={18}
+                accessibilityLabel="Guardar nombre de mascota"
+                onPress={() => void onSavePetName()}
+              />
+            </View>
+          ) : (
+            <TouchableOpacity
+              onPress={() => {
+                triggerLightTap();
+                setIsEditingPetName(true);
+              }}
+              style={localStyles.nameTapArea}
+              accessibilityRole="button"
+              accessibilityLabel={`Editar nombre de ${petInfo.name}`}
+            >
+              <Text
+                style={[TYPE_SCALE.subtitle, { color: colors.text }]}
+                numberOfLines={1}
+              >
+                {petInfo.name}
+              </Text>
+              <Ionicons name="pencil" size={14} color={colors.textMuted} />
+            </TouchableOpacity>
+          )}
+        </View>
+        <IconButton
+          icon="close"
+          variant="tinted"
+          size={44}
+          iconSize={18}
+          accessibilityLabel="Cerrar ventana de mascota"
+          onPress={onClose}
+        />
+      </View>
+    );
+
+    const hour = new Date().getHours();
+    const isMorning = hour >= 6 && hour < 12;
+    const isAfternoon = hour >= 12 && hour < 19;
+    const isNight = !isMorning && !isAfternoon;
+    const roomColors: readonly [string, string, string] = isNight
+      ? ['#1e1b4b', '#312e81', '#1e293b']
+      : isMorning
+        ? ['#fef3c7', '#fde68a', '#ffedd5']
+        : ['#ffedd5', '#fce7f3', '#ede9fe'];
+    const timeBadgeLabel = isNight
+      ? 'Noche estrellada'
+      : isMorning
+        ? 'Mañana soleada'
+        : 'Atardecer bonito';
+    const timeBadgeIcon = isNight ? 'moon' : isMorning ? 'sunny' : 'partly-sunny';
+
     return (
-      <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, { maxHeight: '90%' }]}>
+      <BottomSheet
+        visible={visible}
+        onClose={onClose}
+        headerContent={headerContent}
+        maxHeightRatio={0.93}
+      >
+        <View style={localStyles.bodyWrap}>
+          <Celebration trigger={levelCelebration} />
+
+          <Text style={[TYPE_SCALE.caption, { color: colors.textSecondary }]}>
+            Nuestra mascota de pareja · Se alimenta cada vez que se mandan un corazón
+          </Text>
+
+          {/* Habitación Viva de Pochito Osito */}
+          <LinearGradient
+            colors={roomColors}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[
+              styles.bearRoomCard,
+              {
+                borderColor: isNight ? 'rgba(165, 180, 252, 0.35)' : colors.hairline,
+                borderWidth: 1,
+                borderRadius: RADII.lg,
+              },
+              elevation(1, colors),
+            ]}
+          >
+            <View style={styles.bearRoomWallDecor}>
+              <View
+                style={[
+                  styles.wallPictureFrame,
+                  {
+                    backgroundColor: isNight ? 'rgba(15, 23, 42, 0.72)' : colors.surface,
+                    borderColor: isNight ? 'rgba(165, 180, 252, 0.35)' : colors.hairline,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={timeBadgeIcon as any}
+                  size={12}
+                  color={isNight ? '#c7d2fe' : primaryColor}
+                />
+                <Text
+                  style={[
+                    styles.wallPictureText,
+                    { color: isNight ? '#e0e7ff' : colors.textSecondary },
+                  ]}
+                >
+                  {timeBadgeLabel}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.pouStatsTopRow}>
+              <View
+                style={[
+                  styles.pouBadgePill,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.hairline,
+                  },
+                ]}
+              >
+                <Ionicons name="star" size={12} color={colors.warning} />
+                <Text style={[styles.pouBadgeText, { color: colors.text }]}>
+                  Nivel <NumberTicker value={petInfo.level} style={{ color: colors.text }} />
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.pouBadgePill,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.hairline,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pouBadgeText,
+                    {
+                      color:
+                        petInfo.mood === 'feliz'
+                          ? colors.success
+                          : petInfo.mood === 'seria'
+                            ? colors.warning
+                            : colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {petInfo.mood === 'feliz'
+                    ? '😊 ¡Feliz!'
+                    : petInfo.mood === 'seria'
+                      ? '😐 Serio'
+                      : '🥺 Triste'}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.pouBadgePill,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.hairline,
+                  },
+                ]}
+              >
+                <Ionicons name="heart" size={12} color={primaryColor} />
+                <Text style={[styles.pouBadgeText, { color: colors.text }]}>
+                  <NumberTicker
+                    value={petInfo.heartsFedTotal}
+                    style={{ color: colors.text }}
+                  />{' '}
+                  corazones
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              activeOpacity={0.92}
+              onPress={() => {
+                triggerLightTap();
+                triggerSquashAndHearts();
+                onTriggerPetTickle();
+              }}
+              style={styles.bearInteractiveArea}
+              accessibilityRole="button"
+              accessibilityLabel={`Acariciar a ${petInfo.name}`}
+            >
+              <RNAnimated.View
+                style={{
+                  transform: [{ translateY: petBounce }, { scale: heartScale }],
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <PochitoBear
+                  mood={petInfo.mood}
+                  size="hero"
+                  accessory={petInfo.accessory}
+                  isAnimated={true}
+                  isTickled={isPetTickled}
+                  squashTrigger={squashCount}
+                />
+              </RNAnimated.View>
+
+              {FLOATING_HEART_SPECS.map((spec, idx) => (
+                <FloatingPetHeart
+                  key={idx}
+                  spec={spec}
+                  burstId={heartBurst}
+                  color={primaryColor}
+                />
+              ))}
+
+              <View
+                style={[
+                  styles.rugOval,
+                  {
+                    backgroundColor: `${primaryColor}1f`,
+                    borderColor: `${primaryColor}40`,
+                    width: 140,
+                    height: 26,
+                    borderRadius: 70,
+                  },
+                ]}
+              />
+            </TouchableOpacity>
+
             <View
               style={[
-                styles.modalHeader,
+                styles.bearDialogueBubble,
                 {
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.border,
-                  paddingBottom: 10,
-                  marginBottom: 8,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.hairline,
                 },
               ]}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                <View
-                  style={{
-                    width: 46,
-                    height: 50,
-                    borderRadius: 14,
-                    backgroundColor: `${primaryColor}12`,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderWidth: 1.2,
-                    borderColor: `${primaryColor}35`,
-                    overflow: 'visible',
-                  }}
-                >
-                  <PochitoBear mood={petInfo.mood} size="sm" accessory={petInfo.accessory} />
-                </View>
-
-                {isEditingPetName ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                    <TextInput
-                      value={petNameDraft}
-                      onChangeText={setPetNameDraft}
-                      maxLength={18}
-                      style={[styles.textInput, { flex: 1, marginBottom: 0, paddingVertical: 6 }]}
-                      autoFocus
-                    />
-                    <TouchableOpacity
-                      onPress={() => void onSavePetName()}
-                      style={[styles.closeBtn, { backgroundColor: primaryColor }]}
-                    >
-                      <Ionicons name="checkmark" size={16} color="#fff" />
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    onPress={() => setIsEditingPetName(true)}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
-                  >
-                    <Text style={styles.modalTitle}>{petInfo.name}</Text>
-                    <Ionicons name="pencil" size={14} color="#64748b" />
-                  </TouchableOpacity>
-                )}
-              </View>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Ionicons name="close" size={20} color="#64748b" />
-              </TouchableOpacity>
+              <Text style={[styles.bearDialogueText, { color: colors.text }]}>
+                {typeof petCustomSpeech === 'string' && petCustomSpeech.trim().length > 0
+                  ? petCustomSpeech
+                  : petInfo.mood === 'feliz'
+                    ? `“¡Hola! ¡Me encanta verlos tan unidos! Toca mi panza para hacerme cosquillas 🐾💕”`
+                    : petInfo.mood === 'seria'
+                      ? `“Extraño un poquito sus cariños... ¡Dame un postrecito o mándense un latido! 🐻”`
+                      : `“Los extraño mucho... ¡Consiénteme con un mimo o postrecito para volver a sonreír! 🥺”`}
+              </Text>
             </View>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 16 }}
-            >
-              <Text style={styles.modalSubtitle}>
-                Nuestra mascota de pareja • Se alimenta cada vez que se mandan un corazón
-              </Text>
-
-              {/* Habitación Viva de Pochito Osito (cambia según la hora del día) */}
-              {(() => {
-                const hour = new Date().getHours();
-                const isMorning = hour >= 6 && hour < 12;
-                const isAfternoon = hour >= 12 && hour < 19;
-                const isNight = !isMorning && !isAfternoon;
-                const roomColors: readonly [string, string, string] = isNight
-                  ? ['#1e1b4b', '#312e81', '#1e293b']
-                  : isMorning
-                  ? ['#fef3c7', '#fde68a', '#ffedd5']
-                  : ['#ffedd5', '#fce7f3', '#ede9fe'];
-                const timeBadgeLabel = isNight
-                  ? 'Noche estrellada'
-                  : isMorning
-                  ? 'Mañana soleada'
-                  : 'Atardecer bonito';
-                const timeBadgeIcon = isNight
-                  ? 'moon'
-                  : isMorning
-                  ? 'sunny'
-                  : 'partly-sunny';
-
-                return (
-                  <LinearGradient
-                    colors={roomColors}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={[
-                      styles.bearRoomCard,
-                      {
-                        borderColor: isNight ? 'rgba(165, 180, 252, 0.35)' : `${primaryColor}35`,
-                        borderWidth: 1,
-                      },
-                    ]}
-                  >
-                    <View style={styles.bearRoomWallDecor}>
-                      <View
-                        style={[
-                          styles.wallPictureFrame,
-                          { flexDirection: 'row', alignItems: 'center', gap: 5 },
-                          isNight && {
-                            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-                            borderColor: 'rgba(165, 180, 252, 0.35)',
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={timeBadgeIcon as any}
-                          size={12}
-                          color={isNight ? '#c7d2fe' : primaryColor}
-                        />
-                        <Text
-                          style={[
-                            styles.wallPictureText,
-                            isNight && { color: '#e0e7ff' },
-                          ]}
-                        >
-                          {timeBadgeLabel}
-                        </Text>
-                      </View>
-                    </View>
-
-                <View style={styles.pouStatsTopRow}>
-                  <View style={[styles.pouBadgePill, { backgroundColor: '#ffffff' }]}>
-                    <Ionicons name="star" size={12} color="#f59e0b" />
-                    <Text style={styles.pouBadgeText}>Nivel {petInfo.level}</Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.pouBadgePill,
-                      {
-                        backgroundColor:
-                          petInfo.mood === 'feliz'
-                            ? '#ecfdf5'
-                            : petInfo.mood === 'seria'
-                              ? '#fffbeb'
-                              : '#f8fafc',
-                        borderColor:
-                          petInfo.mood === 'feliz'
-                            ? '#a7f3d0'
-                            : petInfo.mood === 'seria'
-                              ? '#fde68a'
-                              : '#cbd5e1',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.pouBadgeText,
-                        {
-                          color:
-                            petInfo.mood === 'feliz'
-                              ? '#059669'
-                              : petInfo.mood === 'seria'
-                                ? '#b45309'
-                                : '#475569',
-                        },
-                      ]}
-                    >
-                      {petInfo.mood === 'feliz'
-                        ? '😊 ¡Feliz!'
-                        : petInfo.mood === 'seria'
-                          ? '😐 Serio'
-                          : '🥺 Triste'}
-                    </Text>
-                  </View>
-                  <View style={[styles.pouBadgePill, { backgroundColor: '#ffffff' }]}>
-                    <Ionicons name="heart" size={12} color={primaryColor} />
-                    <Text style={styles.pouBadgeText}>{petInfo.heartsFedTotal} corazones</Text>
-                  </View>
-                </View>
-
-                <TouchableOpacity
-                  activeOpacity={0.9}
-                  onPress={() => onTriggerPetTickle()}
-                  style={styles.bearInteractiveArea}
+            <View style={styles.petTreatsRow}>
+              {PET_TREATS.map((treat) => (
+                <PressableScale
+                  key={treat.id}
+                  onPress={() => {
+                    triggerSoftSuccess();
+                    triggerSquashAndHearts();
+                    void onFeedPetTreat(treat);
+                  }}
+                  style={[
+                    styles.petTreatBtn,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.hairline,
+                      minHeight: 44,
+                    },
+                  ]}
                 >
-                  <Animated.View
-                    style={{
-                      transform: [{ translateY: petBounce }, { scale: heartScale }],
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <PochitoBear
-                      mood={petInfo.mood}
-                      size="hero"
-                      accessory={petInfo.accessory}
-                      isAnimated={true}
-                      isTickled={isPetTickled}
-                    />
-                  </Animated.View>
-                  <View
-                    style={[
-                      styles.rugOval,
-                      {
-                        backgroundColor: `${primaryColor}1f`,
-                        borderColor: `${primaryColor}40`,
-                        width: 140,
-                        height: 26,
-                        borderRadius: 70,
-                      },
-                    ]}
-                  />
-                </TouchableOpacity>
-
-                <View style={styles.bearDialogueBubble}>
-                  <Text style={styles.bearDialogueText}>
-                    {typeof petCustomSpeech === 'string' && petCustomSpeech.trim().length > 0
-                      ? petCustomSpeech
-                      : petInfo.mood === 'feliz'
-                        ? `“¡Hola! ¡Me encanta verlos tan unidos! Toca mi panza para hacerme cosquillas 🐾💕”`
-                        : petInfo.mood === 'seria'
-                          ? `“Extraño un poquito sus cariños... ¡Dame un postrecito o mándense un latido! 🐻”`
-                          : `“Los extraño mucho... ¡Consiénteme con un mimo o postrecito para volver a sonreír! 🥺”`}
+                  <Text style={{ fontSize: 15 }}>{treat.emoji}</Text>
+                  <Text style={[styles.petTreatBtnText, { color: colors.text }]}>
+                    {treat.label}
                   </Text>
-                </View>
+                  <Text
+                    style={[
+                      styles.petTreatXpText,
+                      TYPE_SCALE.numeric,
+                      { color: primaryColor },
+                    ]}
+                  >
+                    +10%
+                  </Text>
+                </PressableScale>
+              ))}
+            </View>
 
-                <View style={styles.petTreatsRow}>
-                  {PET_TREATS.map((treat) => (
-                    <TouchableOpacity
-                      key={treat.id}
-                      onPress={() => void onFeedPetTreat(treat)}
-                      activeOpacity={0.8}
-                      style={[
-                        styles.petTreatBtn,
-                        { backgroundColor: '#ffffff', borderColor: `${primaryColor}35` },
-                      ]}
-                    >
-                      <Text style={{ fontSize: 14 }}>{treat.emoji}</Text>
-                      <Text style={[styles.petTreatBtnText, { color: colors.text }]}>
-                        {treat.label}
-                      </Text>
-                      <Text style={[styles.petTreatXpText, { color: primaryColor }]}>+10%</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                <View style={styles.pouBarContainer}>
-                  <View style={styles.pouBarHeader}>
-                    <Text style={[styles.pouBarLabel, isNight && { color: '#e0e7ff' }]}>
-                      Amor y Bienestar
-                    </Text>
-                    <Text
-                      style={[
-                        styles.pouBarPercent,
-                        {
-                          color:
-                            petInfo.mood === 'feliz'
-                              ? '#10b981'
-                              : petInfo.mood === 'seria'
-                                ? '#f59e0b'
-                                : '#94a3b8',
-                        },
-                      ]}
-                    >
-                      {petInfo.effectiveHappiness}%
-                    </Text>
-                  </View>
-                  <View style={styles.pouBarTrack}>
-                    <View
-                      style={[
-                        styles.pouBarFill,
-                        {
-                          width: `${petInfo.effectiveHappiness}%`,
-                          backgroundColor:
-                            petInfo.mood === 'feliz'
-                              ? '#10b981'
-                              : petInfo.mood === 'seria'
-                                ? '#f59e0b'
-                                : '#64748b',
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-
-                <HeartbeatHeatmap
-                  streakCount={homeState.streakCount || 1}
-                  lastInteractionDate={homeState.lastInteractionDate}
-                  primaryColor={primaryColor}
+            <View style={styles.pouBarContainer}>
+              <View style={styles.pouBarHeader}>
+                <Text
+                  style={[
+                    styles.pouBarLabel,
+                    { color: isNight ? '#e0e7ff' : colors.textSecondary },
+                  ]}
+                >
+                  Amor y Bienestar
+                </Text>
+                <NumberTicker
+                  value={petInfo.effectiveHappiness}
+                  suffix="%"
+                  style={[
+                    styles.pouBarPercent,
+                    {
+                      color:
+                        petInfo.mood === 'feliz'
+                          ? colors.success
+                          : petInfo.mood === 'seria'
+                            ? colors.warning
+                            : colors.textMuted,
+                    },
+                  ]}
                 />
-                  </LinearGradient>
-                );
-              })()}
-
-              {/* RANKING DE AMOR */}
-              <View style={styles.petLoveLeaderCard}>
-                <View style={styles.petLoveLeaderHeader}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={{ fontSize: 16 }}>👑</Text>
-                    <Text style={styles.petLoveLeaderTitle}>
-                      ¿Quién da más amor a {petInfo.name}?
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.petLeaderBadge,
-                      {
-                        backgroundColor:
-                          petInfo.leader === 'Karla'
-                            ? '#ffe4e6'
-                            : petInfo.leader === 'Javier'
-                              ? '#e0f2fe'
-                              : '#f3e8ff',
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.petLeaderBadgeText,
-                        {
-                          color:
-                            petInfo.leader === 'Karla'
-                              ? '#e11d48'
-                              : petInfo.leader === 'Javier'
-                                ? '#0284c7'
-                                : '#9333ea',
-                        },
-                      ]}
-                    >
-                      {petInfo.leader === 'Empate'
-                        ? '🤝 ¡Amor sincronizado!'
-                        : petInfo.leader === 'Karla'
-                          ? `👑 Karlita va ganando (+${petInfo.diffHearts})`
-                          : `👑 Javier va ganando (+${petInfo.diffHearts})`}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.petLoveRow}>
-                  <View
-                    style={[
-                      styles.petPartnerCard,
-                      petInfo.leader === 'Karla' && styles.petPartnerCardLeader,
-                      { borderColor: petInfo.leader === 'Karla' ? '#f43f5e' : '#fecdd3' },
-                    ]}
-                  >
-                    <View
-                      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}
-                    >
-                      <View style={[styles.petPartnerAvatarSmall, { backgroundColor: '#f43f5e' }]}>
-                        <Text style={styles.petPartnerAvatarText}>K</Text>
-                      </View>
-                      <Text style={styles.petPartnerName} numberOfLines={1}>
-                        Karlita
-                      </Text>
-                      {petInfo.leader === 'Karla' && <Text style={{ fontSize: 13 }}>👑</Text>}
-                    </View>
-                    <Text style={[styles.petPartnerHearts, { color: '#e11d48' }]}>
-                      {petInfo.heartsFedKarla} 💕
-                    </Text>
-                    <Text style={styles.petPartnerPercent}>{petInfo.karlaPercent}% del amor</Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.petPartnerCard,
-                      petInfo.leader === 'Javier' && styles.petPartnerCardLeader,
-                      { borderColor: petInfo.leader === 'Javier' ? '#0284c7' : '#bae6fd' },
-                    ]}
-                  >
-                    <View
-                      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}
-                    >
-                      <View style={[styles.petPartnerAvatarSmall, { backgroundColor: '#0284c7' }]}>
-                        <Text style={styles.petPartnerAvatarText}>J</Text>
-                      </View>
-                      <Text style={styles.petPartnerName} numberOfLines={1}>
-                        Javier
-                      </Text>
-                      {petInfo.leader === 'Javier' && <Text style={{ fontSize: 13 }}>👑</Text>}
-                    </View>
-                    <Text style={[styles.petPartnerHearts, { color: '#0369a1' }]}>
-                      {petInfo.heartsFedJavier} 💕
-                    </Text>
-                    <Text style={styles.petPartnerPercent}>{petInfo.javierPercent}% del amor</Text>
-                  </View>
-                </View>
-
-                <View style={styles.petRatioTrack}>
-                  <View style={[styles.petRatioFillLeft, { width: `${petInfo.karlaPercent}%` }]} />
-                  <View
-                    style={[styles.petRatioFillRight, { width: `${petInfo.javierPercent}%` }]}
-                  />
-                </View>
               </View>
+              <View style={[styles.pouBarTrack, { backgroundColor: colors.surfaceAlt }]}>
+                <View
+                  style={[
+                    styles.pouBarFill,
+                    {
+                      width: `${petInfo.effectiveHappiness}%`,
+                      backgroundColor:
+                        petInfo.mood === 'feliz'
+                          ? colors.success
+                          : petInfo.mood === 'seria'
+                            ? colors.warning
+                            : colors.textMuted,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
 
-              {/* Armario de Pochito */}
-              <View style={{ marginTop: 10, marginBottom: 12 }}>
+            <HeartbeatHeatmap
+              streakCount={homeState.streakCount || 1}
+              lastInteractionDate={homeState.lastInteractionDate}
+              primaryColor={primaryColor}
+            />
+          </LinearGradient>
+
+          {/* RANKING DE AMOR */}
+          <View
+            style={[
+              styles.petLoveLeaderCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.hairline,
+                borderRadius: 20,
+              },
+              elevation(1, colors),
+            ]}
+          >
+            <View style={styles.petLoveLeaderHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ fontSize: 16 }}>👑</Text>
+                <Text style={[styles.petLoveLeaderTitle, { color: colors.text }]}>
+                  ¿Quién da más amor a {petInfo.name}?
+                </Text>
+              </View>
+              <Chip
+                tone={petInfo.leader === 'Empate' ? 'accent' : 'neutral'}
+                label={
+                  petInfo.leader === 'Empate'
+                    ? '🤝 ¡Amor sincronizado!'
+                    : petInfo.leader === 'Karla'
+                      ? `👑 Karlita (+${petInfo.diffHearts})`
+                      : `👑 Javier (+${petInfo.diffHearts})`
+                }
+                numeric
+              />
+            </View>
+
+            <View style={styles.petLoveRow}>
+              <View
+                style={[
+                  styles.petPartnerCard,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor:
+                      petInfo.leader === 'Karla' ? primaryColor : colors.hairline,
+                  },
+                ]}
+              >
                 <View
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: 8,
+                    gap: 6,
+                    marginBottom: 4,
                   }}
                 >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: '#1e293b' }}>
-                    Armario de {petInfo.name}
-                  </Text>
                   <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 4,
-                      backgroundColor: '#f1f5f9',
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
-                      borderRadius: 10,
-                    }}
+                    style={[
+                      styles.petPartnerAvatarSmall,
+                      { backgroundColor: '#C2415B' },
+                    ]}
                   >
-                    <Text style={{ fontSize: 10.5, color: '#64748b', fontWeight: '600' }}>
-                      Puesto:
-                    </Text>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: primaryColor }}>
-                      {getAccessoryDisplayLabel(petInfo.accessory)}
-                    </Text>
+                    <Text style={styles.petPartnerAvatarText}>K</Text>
                   </View>
+                  <Text
+                    style={[styles.petPartnerName, { color: colors.text }]}
+                    numberOfLines={1}
+                  >
+                    Karlita
+                  </Text>
+                  {petInfo.leader === 'Karla' && <Text style={{ fontSize: 13 }}>👑</Text>}
                 </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ marginHorizontal: -20 }}
-                  contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+                <Text
+                  style={[
+                    styles.petPartnerHearts,
+                    TYPE_SCALE.numeric,
+                    { color: '#C2415B' },
+                  ]}
                 >
-                  {PET_WARDROBE.map((item) => {
-                    const isUnlocked =
-                      petInfo.level >= item.minLvl || (petInfo.heartsFedTotal || 0) >= item.minHearts;
-                    const isEquipped = (petInfo.accessory || 'none') === item.id;
-
-                    return (
-                      <TouchableOpacity
-                        key={item.id}
-                        onPress={() => {
-                          if (!isUnlocked) {
-                            Alert.alert(
-                              'Accesorio Bloqueado 🔒',
-                              `Para desbloquear ${item.label}, ${petInfo.name} necesita alcanzar el Nivel ${item.minLvl} o recibir ${item.minHearts} corazones.`,
-                            );
-                            return;
-                          }
-                          onSelectAccessory(item.id);
-                        }}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 8,
-                          borderRadius: 14,
-                          backgroundColor: isEquipped ? `${primaryColor}20` : '#f8fafc',
-                          borderWidth: 1.5,
-                          borderColor: isEquipped ? primaryColor : '#e2e8f0',
-                          alignItems: 'center',
-                          gap: 3,
-                          minWidth: 76,
-                          opacity: isUnlocked ? 1 : 0.6,
-                        }}
-                      >
-                        <PochitoBear mood="feliz" size="sm" accessory={item.id} />
-                        <Text
-                          style={{
-                            fontSize: 10,
-                            fontWeight: '700',
-                            color: isEquipped ? primaryColor : '#475569',
-                          }}
-                        >
-                          {item.label}
-                        </Text>
-                        {!isUnlocked && (
-                          <Text style={{ fontSize: 8.5, color: '#94a3b8', fontWeight: '600' }}>
-                            🔒 Nv.{item.minLvl}
-                          </Text>
-                        )}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
+                  <NumberTicker value={petInfo.heartsFedKarla} suffix=" 💕" />
+                </Text>
+                <Text
+                  style={[
+                    styles.petPartnerPercent,
+                    TYPE_SCALE.numeric,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {petInfo.karlaPercent}% del amor
+                </Text>
               </View>
 
-              <TouchableOpacity
-                onPress={() => void onHeartPress()}
-                style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
-                activeOpacity={0.85}
+              <View
+                style={[
+                  styles.petPartnerCard,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor:
+                      petInfo.leader === 'Javier' ? '#4B7B9C' : colors.hairline,
+                  },
+                ]}
               >
-                <Ionicons name="heart" size={18} color="#ffffff" />
-                <Text style={styles.primaryBtnText}>
-                  Mandar Corazón a {partnerDisplayName} (+25% Amor)
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    marginBottom: 4,
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.petPartnerAvatarSmall,
+                      { backgroundColor: '#4B7B9C' },
+                    ]}
+                  >
+                    <Text style={styles.petPartnerAvatarText}>J</Text>
+                  </View>
+                  <Text
+                    style={[styles.petPartnerName, { color: colors.text }]}
+                    numberOfLines={1}
+                  >
+                    Javier
+                  </Text>
+                  {petInfo.leader === 'Javier' && <Text style={{ fontSize: 13 }}>👑</Text>}
+                </View>
+                <Text
+                  style={[
+                    styles.petPartnerHearts,
+                    TYPE_SCALE.numeric,
+                    { color: '#4B7B9C' },
+                  ]}
+                >
+                  <NumberTicker value={petInfo.heartsFedJavier} suffix=" 💕" />
                 </Text>
-              </TouchableOpacity>
+                <Text
+                  style={[
+                    styles.petPartnerPercent,
+                    TYPE_SCALE.numeric,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {petInfo.javierPercent}% del amor
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.petRatioTrack, { backgroundColor: colors.surfaceAlt }]}>
+              <View
+                style={[
+                  styles.petRatioFillLeft,
+                  { width: `${petInfo.karlaPercent}%`, backgroundColor: '#C2415B' },
+                ]}
+              />
+              <View
+                style={[
+                  styles.petRatioFillRight,
+                  { width: `${petInfo.javierPercent}%`, backgroundColor: '#4B7B9C' },
+                ]}
+              />
+            </View>
+          </View>
+
+          {/* Armario de Pochito */}
+          <View style={localStyles.wardrobeSection}>
+            <View style={localStyles.wardrobeHeader}>
+              <Text style={[TYPE_SCALE.headline, { color: colors.text }]}>
+                Armario de {petInfo.name}
+              </Text>
+              <Chip
+                tone="accent"
+                label={getAccessoryDisplayLabel(petInfo.accessory)}
+              />
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -SPACE[4] }}
+              contentContainerStyle={{ paddingHorizontal: SPACE[4], gap: SPACE[2] }}
+            >
+              {PET_WARDROBE.map((item) => {
+                const isUnlocked =
+                  petInfo.level >= item.minLvl ||
+                  (petInfo.heartsFedTotal || 0) >= item.minHearts;
+                const isEquipped = (petInfo.accessory || 'none') === item.id;
+
+                return (
+                  <PressableScale
+                    key={item.id}
+                    onPress={() => {
+                      if (!isUnlocked) {
+                        Alert.alert(
+                          'Accesorio Bloqueado 🔒',
+                          `Para desbloquear ${item.label}, ${petInfo.name} necesita alcanzar el Nivel ${item.minLvl} o recibir ${item.minHearts} corazones.`,
+                        );
+                        return;
+                      }
+                      triggerSelection();
+                      onSelectAccessory(item.id);
+                    }}
+                    style={[
+                      localStyles.wardrobeItem,
+                      {
+                        backgroundColor: isEquipped
+                          ? colors.accentSoft
+                          : colors.surfaceAlt,
+                        borderColor: isEquipped ? primaryColor : colors.hairline,
+                        opacity: isUnlocked ? 1 : 0.6,
+                      },
+                    ]}
+                  >
+                    <PochitoBear mood="feliz" size="sm" accessory={item.id} />
+                    <Text
+                      style={[
+                        localStyles.wardrobeLabel,
+                        {
+                          color: isEquipped ? primaryColor : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                    {!isUnlocked && (
+                      <Text
+                        style={[
+                          localStyles.wardrobeLock,
+                          TYPE_SCALE.numeric,
+                          { color: colors.textMuted },
+                        ]}
+                      >
+                        🔒 Nv.{item.minLvl}
+                      </Text>
+                    )}
+                  </PressableScale>
+                );
+              })}
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+
+          <PrimaryButton
+            icon="heart"
+            label={`Mandar Corazón a ${partnerDisplayName} (+25% Amor)`}
+            onPress={() => {
+              triggerSoftSuccess();
+              triggerSquashAndHearts();
+              void onHeartPress();
+            }}
+          />
+        </View>
+      </BottomSheet>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  bodyWrap: {
+    position: 'relative',
+    gap: SPACE[3],
+  },
+  headerRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACE[2],
+  },
+  headerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[3],
+  },
+  headerBearBox: {
+    width: 48,
+    height: 52,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  editNameRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[2],
+  },
+  nameInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: 8,
+    fontSize: 15,
+    fontFamily: FONT_FAMILY.sansMedium,
+  },
+  nameTapArea: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingRight: 8,
+  },
+  floatingHeart: {
+    position: 'absolute',
+    top: '35%',
+  },
+  wardrobeSection: {
+    marginTop: SPACE[1],
+    gap: SPACE[2],
+  },
+  wardrobeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  wardrobeItem: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 3,
+    minWidth: 78,
+  },
+  wardrobeLabel: {
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sansSemi,
+  },
+  wardrobeLock: {
+    fontSize: 9.5,
+  },
+});

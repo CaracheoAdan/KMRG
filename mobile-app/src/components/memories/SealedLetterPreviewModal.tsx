@@ -1,9 +1,16 @@
 import React from 'react';
-import { Modal, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
-import { PressableScale } from '../ui/Kit';
+import { BottomSheet } from '../ui/BottomSheet';
+import { Badge } from '../ui/Chip';
+import { PrimaryButton } from '../ui/Kit';
 import { formatDisplayDate } from '../../services/StorageService';
-import type { ThemePalette } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  SPACE,
+  TYPE_SCALE,
+  type ThemePalette,
+} from '../../theme/designSystem';
 import type { Message } from '../../types';
 
 export interface SealedLetterPreviewModalProps {
@@ -21,116 +28,123 @@ export const SealedLetterPreviewModal: React.FC<SealedLetterPreviewModalProps> =
     onClose,
     colors,
     primaryColor,
-    styles,
     resolveLetterPersonName,
   }) => {
     const accent = sealedLetterPreview?.theme_color || primaryColor;
 
+    const countdownLabel = (() => {
+      if (!sealedLetterPreview?.scheduled_date) return null;
+      const target = new Date(`${sealedLetterPreview.scheduled_date}T00:00:00`);
+      const diffMs = Math.max(0, target.getTime() - Date.now());
+      const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+      return days <= 0
+        ? '¡Se desbloquea hoy mismo!'
+        : days === 1
+          ? '¡Falta solo 1 día para descubrirla!'
+          : `Faltan ${days} días para desbloquearla`;
+    })();
+
     return (
-      <Modal
+      <BottomSheet
         visible={Boolean(sealedLetterPreview)}
-        transparent
-        animationType="fade"
-        onRequestClose={onClose}
+        onClose={onClose}
+        title="Carta Sellada"
+        subtitle="Protegida hasta su fecha especial"
+        icon="lock-closed"
+        maxHeightRatio={0.78}
       >
-        <View style={styles.letterModalOverlay}>
+        <View style={localStyles.content}>
           <View
             style={[
-              styles.sealedPreviewCard,
+              localStyles.halo,
               {
-                backgroundColor: colors.surface,
-                borderColor: `${accent}45`,
+                backgroundColor: `${accent}16`,
+                borderColor: `${accent}35`,
               },
             ]}
           >
-            <View
-              style={[
-                styles.sealedPreviewHalo,
-                {
-                  backgroundColor: `${accent}15`,
-                  borderColor: `${accent}35`,
-                },
-              ]}
-            >
-              <View style={[styles.sealedPreviewInner, { backgroundColor: accent }]}>
-                <Ionicons name="lock-closed" size={28} color="#ffffff" />
-              </View>
+            <View style={[localStyles.inner, { backgroundColor: accent }]}>
+              <Ionicons name="lock-closed" size={28} color="#ffffff" />
             </View>
-
-            <View
-              style={[
-                styles.sealedPreviewBadge,
-                {
-                  backgroundColor: `${accent}18`,
-                  borderColor: `${accent}40`,
-                },
-              ]}
-            >
-              <Ionicons name="sparkles" size={11} color={accent} />
-              <Text style={[styles.sealedPreviewBadgeText, { color: accent }]}>
-                CARTA SELLADA CON CANDADO
-              </Text>
-            </View>
-
-            <Text style={[styles.sealedPreviewTitle, { color: colors.text }]}>
-              Sorpresa Especial de Amor
-            </Text>
-
-            <Text style={[styles.sealedPreviewSub, { color: colors.textSecondary }]}>
-              Esta carta fue escrita por{' '}
-              <Text style={{ fontWeight: '800', color: colors.text }}>
-                {resolveLetterPersonName(sealedLetterPreview?.sender)}
-              </Text>{' '}
-              para abrirse el{' '}
-              <Text style={{ fontWeight: '800', color: accent }}>
-                {sealedLetterPreview ? formatDisplayDate(sealedLetterPreview.scheduled_date) : ''}
-              </Text>
-              .
-            </Text>
-
-            {(() => {
-              if (!sealedLetterPreview?.scheduled_date) return null;
-              const target = new Date(`${sealedLetterPreview.scheduled_date}T00:00:00`);
-              const diffMs = Math.max(0, target.getTime() - Date.now());
-              const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-              const label =
-                days <= 0
-                  ? '¡Se desbloquea hoy mismo!'
-                  : days === 1
-                    ? '¡Falta solo 1 día para descubrirla!'
-                    : `Faltan ${days} días para desbloquearla`;
-
-              return (
-                <View
-                  style={[
-                    styles.sealedCountdownPill,
-                    {
-                      backgroundColor: `${accent}14`,
-                      borderColor: `${accent}30`,
-                    },
-                  ]}
-                >
-                  <Ionicons name="time-outline" size={13} color={accent} />
-                  <Text style={[styles.sealedCountdownText, { color: accent }]}>{label}</Text>
-                </View>
-              );
-            })()}
-
-            <Text style={[styles.sealedPreviewDesc, { color: colors.textMuted }]}>
-              El candado se abrirá automáticamente en la fecha indicada. ¡La magia y la espera
-              valdrán la pena!
-            </Text>
-
-            <PressableScale
-              onPress={onClose}
-              style={[styles.sealedCloseBtn, { backgroundColor: accent }]}
-              scaleTo={0.96}
-            >
-              <Text style={styles.sealedCloseBtnText}>Esperar con ilusión 💕</Text>
-            </PressableScale>
           </View>
+
+          <Badge
+            tone="accent"
+            icon="sparkles"
+            label="SOBRE LACRADO CON AMOR"
+            numeric={false}
+          />
+
+          <Text style={[localStyles.title, { color: colors.text }]}>
+            Sorpresa Especial de Amor
+          </Text>
+
+          <Text style={[TYPE_SCALE.callout, localStyles.sub, { color: colors.textSecondary }]}>
+            Esta carta fue escrita por{' '}
+            <Text style={{ fontFamily: FONT_FAMILY.sansSemi, color: colors.text }}>
+              {resolveLetterPersonName(sealedLetterPreview?.sender)}
+            </Text>{' '}
+            para abrirse el{' '}
+            <Text style={{ fontFamily: FONT_FAMILY.sansSemi, color: accent }}>
+              {sealedLetterPreview ? formatDisplayDate(sealedLetterPreview.scheduled_date) : ''}
+            </Text>
+            .
+          </Text>
+
+          {countdownLabel ? (
+            <Badge tone="warning" icon="time-outline" label={countdownLabel} numeric />
+          ) : null}
+
+          <Text style={[TYPE_SCALE.caption, localStyles.desc, { color: colors.textMuted }]}>
+            El candado se abrirá automáticamente en la fecha indicada. ¡La magia y la espera
+            valdrán la pena!
+          </Text>
+
+          <PrimaryButton
+            label="Esperar con ilusión 💕"
+            onPress={onClose}
+            style={{ width: '100%', marginTop: SPACE[2] }}
+          />
         </View>
-      </Modal>
+      </BottomSheet>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  content: {
+    alignItems: 'center',
+    gap: SPACE[3],
+    paddingVertical: SPACE[2],
+  },
+  halo: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inner: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
+    textAlign: 'center',
+  },
+  sub: {
+    textAlign: 'center',
+    paddingHorizontal: SPACE[2],
+  },
+  desc: {
+    textAlign: 'center',
+    paddingHorizontal: SPACE[3],
+  },
+});

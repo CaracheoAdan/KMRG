@@ -1,19 +1,26 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   Modal,
   View,
   Text,
   StyleSheet,
-  Animated,
-  Platform,
   Alert as RNAlert,
   AlertButton,
   AlertOptions,
 } from 'react-native';
+import Animated, {
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Ionicons } from './ui/Icon';
 import { useTheme } from '../contexts/ThemeContext';
-import { PressableScale } from './ui/Kit';
-import { FONTS } from '../theme/designSystem';
+import { PressableScale, useReducedMotion } from './ui/Kit';
+import { FONT_FAMILY, RADII, SPACE, TYPE_SCALE, elevation } from '../theme/designSystem';
+import { DURATIONS, SPRINGS } from '../theme/motion';
 
 export interface AlertConfig {
   title: string;
@@ -40,63 +47,65 @@ export const useAlert = () => useContext(AlertContext);
 let globalShowAlert: ((config: AlertConfig) => void) | null = null;
 
 export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { colors, primaryColor, isDark } = useTheme();
+  const { colors, primaryColor } = useTheme();
+  const reducedMotion = useReducedMotion();
   const [config, setConfig] = useState<AlertConfig | null>(null);
   const [visible, setVisible] = useState(false);
 
-  const scaleAnim = useRef(new Animated.Value(0.88)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useSharedValue(0.92);
+  const opacityAnim = useSharedValue(0);
 
-  const showAlert = (newConfig: AlertConfig) => {
-    setConfig(newConfig);
-    setVisible(true);
-    scaleAnim.setValue(0.88);
-    opacityAnim.setValue(0);
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        friction: 8,
-        tension: 200,
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 220,
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-    ]).start();
-  };
+  const showAlert = useCallback(
+    (newConfig: AlertConfig) => {
+      setConfig(newConfig);
+      setVisible(true);
+      if (reducedMotion) {
+        scaleAnim.value = 1;
+        opacityAnim.value = 1;
+        return;
+      }
+      scaleAnim.value = 0.9;
+      opacityAnim.value = 0;
+      opacityAnim.value = withTiming(1, {
+        duration: DURATIONS.fast,
+        easing: Easing.out(Easing.cubic),
+      });
+      scaleAnim.value = withSpring(1, SPRINGS.snappy);
+    },
+    [reducedMotion, scaleAnim, opacityAnim],
+  );
 
-  const hideAlert = (onHidden?: () => void) => {
-    Animated.parallel([
-      Animated.timing(scaleAnim, {
-        toValue: 0.92,
-        duration: 160,
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 0,
-        duration: 160,
-        useNativeDriver: Platform.OS !== 'web',
-      }),
-    ]).start(() => {
-      setVisible(false);
-      setConfig(null);
-      if (onHidden) onHidden();
-    });
-  };
+  const finishHide = useCallback((onHidden?: () => void) => {
+    setVisible(false);
+    setConfig(null);
+    if (onHidden) onHidden();
+  }, []);
+
+  const hideAlert = useCallback(
+    (onHidden?: () => void) => {
+      if (reducedMotion) {
+        finishHide(onHidden);
+        return;
+      }
+      scaleAnim.value = withTiming(0.94, { duration: 140 });
+      opacityAnim.value = withTiming(0, { duration: 150 }, (finished) => {
+        if (finished) runOnJS(finishHide)(onHidden);
+      });
+    },
+    [reducedMotion, scaleAnim, opacityAnim, finishHide],
+  );
 
   useEffect(() => {
     globalShowAlert = showAlert;
 
     // Interceptar Alert.alert nativo de React Native para que todas las pantallas
-    // muestren automáticamente la ventana emergente con diseño romántico y color del tema
+    // muestren automáticamente la ventana emergente con diseño Velada y color del tema
     const originalAlert = RNAlert.alert;
     RNAlert.alert = (
       title: string,
       message?: string,
       buttons?: AlertButton[],
-      options?: AlertOptions
+      options?: AlertOptions,
     ) => {
       if (globalShowAlert) {
         globalShowAlert({
@@ -114,7 +123,16 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
       globalShowAlert = null;
       RNAlert.alert = originalAlert;
     };
-  }, []);
+  }, [showAlert]);
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: opacityAnim.value,
+  }));
+
+  const cardAnimStyle = useAnimatedStyle(() => ({
+    opacity: opacityAnim.value,
+    transform: [{ scale: scaleAnim.value }],
+  }));
 
   // Determinar icono, estilo y temática del modal según el texto y contexto
   const getAlertEmblem = () => {
@@ -150,17 +168,22 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
       combined.includes('¿estás seguro') ||
       combined.includes('estas seguro')
     ) {
-      return { icon: 'trash-outline', color: '#f43f5e', isSealed: false };
+      return { icon: 'trash-outline', color: colors.danger, isSealed: false };
     }
 
     // Caso 3: Error
     if (combined.includes('error') || combined.includes('falló') || combined.includes('fallo')) {
-      return { icon: 'alert-circle-outline', color: '#f43f5e', isSealed: false };
+      return { icon: 'alert-circle-outline', color: colors.danger, isSealed: false };
     }
 
     // Caso 4: Advertencia / Permiso
-    if (combined.includes('permiso') || combined.includes('requerido') || combined.includes('incompleto') || combined.includes('aviso')) {
-      return { icon: 'alert-circle-outline', color: '#f59e0b', isSealed: false };
+    if (
+      combined.includes('permiso') ||
+      combined.includes('requerido') ||
+      combined.includes('incompleto') ||
+      combined.includes('aviso')
+    ) {
+      return { icon: 'alert-circle-outline', color: colors.warning, isSealed: false };
     }
 
     // Caso 5: Éxito / Amor / Latido / Perfil
@@ -180,7 +203,8 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   const emblem = getAlertEmblem();
-  const buttons = config?.buttons && config.buttons.length > 0 ? config.buttons : [{ text: 'Entendido' }];
+  const buttons =
+    config?.buttons && config.buttons.length > 0 ? config.buttons : [{ text: 'Entendido' }];
 
   return (
     <AlertContext.Provider value={{ showAlert, hideAlert }}>
@@ -190,6 +214,7 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
         visible={visible}
         transparent
         animationType="none"
+        statusBarTranslucent
         onRequestClose={() => {
           if (config?.options?.cancelable !== false) {
             hideAlert();
@@ -200,10 +225,8 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
           <Animated.View
             style={[
               styles.backdrop,
-              {
-                opacity: opacityAnim,
-                backgroundColor: isDark ? 'rgba(0, 0, 0, 0.75)' : 'rgba(15, 23, 42, 0.65)',
-              },
+              { backgroundColor: colors.overlay },
+              backdropStyle,
             ]}
           />
 
@@ -212,19 +235,19 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
               styles.card,
               {
                 backgroundColor: colors.surface,
-                borderColor: emblem.isSealed ? `${primaryColor}40` : colors.border,
-                opacity: opacityAnim,
-                transform: [{ scale: scaleAnim }],
+                borderColor: emblem.isSealed ? `${primaryColor}35` : colors.hairline,
               },
+              elevation(3, colors),
+              cardAnimStyle,
             ]}
           >
-            {/* Emblema con halo de brillo romántico */}
+            {/* Emblema con halo cálido */}
             <View
               style={[
                 styles.emblemHalo,
                 {
-                  backgroundColor: `${emblem.color}15`,
-                  borderColor: `${emblem.color}35`,
+                  backgroundColor: `${emblem.color}16`,
+                  borderColor: `${emblem.color}30`,
                 },
               ]}
             >
@@ -236,7 +259,7 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
                   },
                 ]}
               >
-                <Ionicons name={emblem.icon} size={28} color="#ffffff" />
+                <Ionicons name={emblem.icon} size={26} color="#ffffff" />
               </View>
             </View>
 
@@ -246,8 +269,8 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 style={[
                   styles.sealedBadge,
                   {
-                    backgroundColor: `${primaryColor}18`,
-                    borderColor: `${primaryColor}40`,
+                    backgroundColor: colors.accentSoft,
+                    borderColor: `${primaryColor}32`,
                   },
                 ]}
               >
@@ -258,17 +281,17 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
               </View>
             )}
 
-            {/* Título en tipografía elegante */}
+            {/* Título editorial */}
             <Text style={[styles.title, { color: colors.text }]}>{config?.title}</Text>
 
-            {/* Mensaje descriptivo con alto contraste y formato limpio */}
+            {/* Mensaje descriptivo */}
             {Boolean(config?.message) && (
               <Text style={[styles.message, { color: colors.textSecondary }]}>
                 {config?.message}
               </Text>
             )}
 
-            {/* Fila o columna de botones según la cantidad de opciones */}
+            {/* Fila o columna de botones */}
             <View
               style={[
                 styles.buttonContainer,
@@ -281,14 +304,14 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
                 const isPrimary = !isCancel && !isDestructive;
 
                 let btnBg = primaryColor;
-                let textColor = '#ffffff';
+                let textColor = colors.primaryOn;
 
                 if (isCancel) {
-                  btnBg = isDark ? '#27272a' : '#f1f5f9';
+                  btnBg = colors.surfaceAlt;
                   textColor = colors.textSecondary;
                 } else if (isDestructive) {
-                  btnBg = '#fee2e2';
-                  textColor = '#ef4444';
+                  btnBg = colors.isDark ? 'rgba(251, 113, 133, 0.18)' : '#FBEAEF';
+                  textColor = colors.danger;
                 }
 
                 return (
@@ -299,6 +322,7 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
                         if (btn.onPress) btn.onPress();
                       });
                     }}
+                    haptic
                     style={[
                       styles.actionBtn,
                       {
@@ -308,16 +332,17 @@ export const CustomAlertProvider: React.FC<{ children: React.ReactNode }> = ({ c
                       },
                       isCancel && {
                         borderWidth: 1,
-                        borderColor: isDark ? '#3f3f46' : '#e2e8f0',
+                        borderColor: colors.hairline,
                       },
                     ]}
-                    scaleTo={0.96}
                   >
                     <Text
                       style={[
                         styles.actionBtnText,
-                        { color: textColor },
-                        isPrimary && { fontWeight: '800' },
+                        {
+                          color: textColor,
+                          fontFamily: isPrimary ? FONT_FAMILY.sansSemi : FONT_FAMILY.sansMedium,
+                        },
                       ]}
                       numberOfLines={1}
                     >
@@ -339,7 +364,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: SPACE[6],
   },
   backdrop: {
     position: 'absolute',
@@ -350,84 +375,73 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 340,
-    borderRadius: 26,
-    paddingHorizontal: 22,
-    paddingTop: 24,
-    paddingBottom: 20,
+    maxWidth: 344,
+    borderRadius: RADII.lg,
+    paddingHorizontal: SPACE[6],
+    paddingTop: SPACE[6],
+    paddingBottom: SPACE[5],
     alignItems: 'center',
-    borderWidth: 1.2,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.22,
-    shadowRadius: 24,
-    elevation: 12,
+    borderWidth: 1,
   },
   emblemHalo: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 66,
+    height: 66,
+    borderRadius: 33,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
-    marginBottom: 12,
+    borderWidth: 1,
+    marginBottom: SPACE[3],
   },
   emblemInner: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
   },
   sealedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 12,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
     borderWidth: 1,
-    marginBottom: 8,
+    marginBottom: SPACE[2],
   },
   sealedBadgeText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    ...TYPE_SCALE.overline,
+    fontSize: 10,
   },
   title: {
-    fontSize: 18.5,
-    fontWeight: '800',
+    fontSize: 20,
+    lineHeight: 26,
     textAlign: 'center',
-    fontFamily: FONTS.serif,
-    letterSpacing: 0.2,
-    marginBottom: 6,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
+    marginBottom: SPACE[2],
   },
   message: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    ...TYPE_SCALE.callout,
     textAlign: 'center',
-    marginBottom: 20,
+    marginBottom: SPACE[5],
     paddingHorizontal: 4,
   },
   buttonContainer: {
     width: '100%',
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE[2],
     alignItems: 'center',
   },
   actionBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 16,
+    paddingVertical: SPACE[3],
+    paddingHorizontal: SPACE[3],
+    borderRadius: RADII.md,
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 46,
   },
   actionBtnText: {
     fontSize: 14,
-    fontWeight: '700',
   },
 });

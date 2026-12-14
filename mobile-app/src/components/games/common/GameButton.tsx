@@ -2,13 +2,14 @@ import React from 'react';
 import {
   StyleSheet,
   Text,
-  TouchableOpacity,
   ViewStyle,
-  View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../../ui/Icon';
-import { GAMES_THEME, triggerGameHaptic } from '../../../theme/gamesTheme';
+import { PressableScale } from '../../ui/Kit';
+import { useTheme } from '../../../contexts/ThemeContext';
+import { FONT_FAMILY, RADII, elevation } from '../../../theme/designSystem';
+import { triggerGameHaptic } from '../../../theme/gamesTheme';
 
 interface ButtonProps {
   label: string;
@@ -29,31 +30,34 @@ export const GameButton: React.FC<ButtonProps> = ({
   variant = 'primary',
   size = 'md',
 }) => {
+  const { colors } = useTheme();
   const handlePress = () => {
     if (disabled) return;
     void triggerGameHaptic(variant === 'destructive' || variant === 'danger' ? 'warning' : 'medium');
     onPress();
   };
 
-  const padV = size === 'sm' ? 8 : size === 'lg' ? 14 : 11;
+  const padV = size === 'sm' ? 9 : size === 'lg' ? 14 : 12;
   const padH = size === 'sm' ? 12 : size === 'lg' ? 20 : 16;
-  const fontSize = size === 'sm' ? 12 : size === 'lg' ? 15 : 13.5;
+  const fontSize = size === 'sm' ? 12.5 : size === 'lg' ? 15 : 13.5;
   const iconSize = size === 'sm' ? 14 : size === 'lg' ? 18 : 16;
 
-  // 1. Variante Secondary: Fondo blanco con borde lila suave
+  // 1. Variante Secondary
   if (variant === 'secondary') {
     return (
-      <TouchableOpacity
+      <PressableScale
         onPress={handlePress}
         disabled={disabled}
-        activeOpacity={0.8}
         style={[
           styles.secondaryBase,
           {
             paddingVertical: padV,
             paddingHorizontal: padH,
+            backgroundColor: colors.surfaceAlt,
+            borderColor: colors.hairline,
             opacity: disabled ? 0.45 : 1,
           },
+          elevation(1, colors),
           style,
         ]}
       >
@@ -61,27 +65,28 @@ export const GameButton: React.FC<ButtonProps> = ({
           <Ionicons
             name={icon}
             size={iconSize}
-            color="#6b21a8"
+            color={colors.primary}
             style={{ marginRight: 6 }}
           />
         )}
-        <Text style={[styles.secondaryText, { fontSize }]}>{label}</Text>
-      </TouchableOpacity>
+        <Text style={[styles.secondaryText, { fontSize, color: colors.text }]}>{label}</Text>
+      </PressableScale>
     );
   }
 
-  // 2. Variante Destructive / Reiniciar: Outline rosa
+  // 2. Variante Destructive / Reiniciar
   if (variant === 'destructive' || variant === 'danger') {
     return (
-      <TouchableOpacity
+      <PressableScale
         onPress={handlePress}
         disabled={disabled}
-        activeOpacity={0.8}
         style={[
           styles.destructiveBase,
           {
             paddingVertical: padV,
             paddingHorizontal: padH,
+            backgroundColor: colors.isDark ? 'rgba(251, 113, 133, 0.16)' : '#FBEAEF',
+            borderColor: `${colors.danger}45`,
             opacity: disabled ? 0.45 : 1,
           },
           style,
@@ -91,32 +96,31 @@ export const GameButton: React.FC<ButtonProps> = ({
           <Ionicons
             name={icon}
             size={iconSize}
-            color="#e11d48"
+            color={colors.danger}
             style={{ marginRight: 6 }}
           />
         )}
-        <Text style={[styles.destructiveText, { fontSize }]}>{label}</Text>
-      </TouchableOpacity>
+        <Text style={[styles.destructiveText, { fontSize, color: colors.danger }]}>{label}</Text>
+      </PressableScale>
     );
   }
 
-  // 3. Variante Primary: Degradado rosa -> coral, texto blanco y sombra
+  // 3. Variante Primary: Degradado del tema + sombra cálida
   return (
-    <TouchableOpacity
+    <PressableScale
       onPress={handlePress}
       disabled={disabled}
-      activeOpacity={0.85}
       style={[
         styles.primaryWrapper,
-        GAMES_THEME.shadows.soft,
+        elevation(1, colors),
         disabled && { opacity: 0.5 },
         style,
       ]}
     >
       <LinearGradient
-        colors={['#ec4899', '#f43f5e']}
+        colors={[colors.primary, colors.primaryDark]}
         start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
+        end={{ x: 1, y: 1 }}
         style={[
           styles.gradientInner,
           {
@@ -129,62 +133,55 @@ export const GameButton: React.FC<ButtonProps> = ({
           <Ionicons
             name={icon}
             size={iconSize}
-            color="#ffffff"
+            color={colors.primaryOn}
             style={{ marginRight: 6 }}
           />
         )}
-        <Text style={[styles.primaryText, { fontSize }]}>{label}</Text>
+        <Text style={[styles.primaryText, { fontSize, color: colors.primaryOn }]}>{label}</Text>
       </LinearGradient>
-    </TouchableOpacity>
+    </PressableScale>
   );
 };
 
 const styles = StyleSheet.create({
   primaryWrapper: {
-    borderRadius: 16,
+    borderRadius: RADII.md,
     overflow: 'hidden',
   },
   gradientInner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+    borderRadius: RADII.md,
+    minHeight: 44,
   },
   primaryText: {
     color: '#ffffff',
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    fontFamily: FONT_FAMILY.sansSemi,
+    letterSpacing: 0.2,
   },
   secondaryBase: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: '#e9d5ff',
-    backgroundColor: '#ffffff',
-    ...GAMES_THEME.shadows.soft,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    minHeight: 44,
   },
   secondaryText: {
-    color: '#6b21a8',
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    fontFamily: FONT_FAMILY.sansSemi,
+    letterSpacing: 0.2,
   },
   destructiveBase: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: '#f43f5e',
-    backgroundColor: '#fff1f2',
-    ...GAMES_THEME.shadows.soft,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    minHeight: 44,
   },
   destructiveText: {
-    color: '#e11d48',
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    fontFamily: FONT_FAMILY.sansSemi,
+    letterSpacing: 0.2,
   },
 });

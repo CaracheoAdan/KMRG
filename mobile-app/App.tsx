@@ -8,6 +8,19 @@ import {
   AppStateStatus,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useFonts } from 'expo-font';
+import {
+  Fraunces_400Regular_Italic,
+  Fraunces_600SemiBold,
+  Fraunces_700Bold,
+} from '@expo-google-fonts/fraunces';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from '@expo-google-fonts/inter';
 import {
   NavigationContainer,
   DefaultTheme,
@@ -202,7 +215,7 @@ function MainNavigator() {
 
   if (isLoading) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#ffffff' }}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
         <ActivityIndicator size="large" color={primaryColor} />
       </View>
     );
@@ -334,29 +347,75 @@ class RootErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#ffffff' }}>
-          <Text style={{ fontSize: 36, marginBottom: 8 }}>💕</Text>
-          <Text style={{ fontSize: 22, fontWeight: 'bold', color: '#1e293b', marginBottom: 8, textAlign: 'center' }}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#FAF7F2' }}>
+          <View
+            style={{
+              width: 68,
+              height: 68,
+              borderRadius: 34,
+              backgroundColor: 'rgba(194, 65, 91, 0.12)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 16,
+            }}
+          >
+            <Text style={{ fontSize: 28 }}>🕯️</Text>
+          </View>
+          <Text
+            style={{
+              fontSize: 24,
+              fontFamily: 'Fraunces_700Bold',
+              color: '#1C1714',
+              marginBottom: 8,
+              textAlign: 'center',
+              letterSpacing: -0.4,
+            }}
+          >
             KMRG Amor
           </Text>
-          <Text style={{ fontSize: 14, color: '#64748b', textAlign: 'center', marginBottom: 24, paddingHorizontal: 16 }}>
+          <Text
+            style={{
+              fontSize: 15,
+              lineHeight: 22,
+              fontFamily: 'Inter_400Regular',
+              color: '#5E544D',
+              textAlign: 'center',
+              marginBottom: 24,
+              paddingHorizontal: 16,
+              maxWidth: 320,
+            }}
+          >
             La sesión se ha protegido. Puedes reintentar o restaurar la pantalla de inicio en modo seguro.
           </Text>
           <View style={{ width: '100%', maxWidth: 280, gap: 12 }}>
             <TouchableOpacity
               onPress={() => this.setState({ hasError: false, error: null })}
-              style={{ backgroundColor: '#ec4899', paddingVertical: 14, borderRadius: 16, alignItems: 'center' }}
+              style={{
+                backgroundColor: '#C2415B',
+                paddingVertical: 14,
+                borderRadius: 16,
+                alignItems: 'center',
+              }}
               activeOpacity={0.85}
             >
-              <Text style={{ color: '#ffffff', fontWeight: 'bold', fontSize: 16 }}>Reintentar</Text>
+              <Text style={{ color: '#ffffff', fontFamily: 'Inter_600SemiBold', fontSize: 15 }}>Reintentar</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={this.handleResetState}
-              style={{ backgroundColor: '#f1f5f9', paddingVertical: 14, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: '#cbd5e1' }}
+              style={{
+                backgroundColor: '#F3EDE6',
+                paddingVertical: 14,
+                borderRadius: 16,
+                alignItems: 'center',
+                borderWidth: 1,
+                borderColor: 'rgba(28, 23, 20, 0.08)',
+              }}
               activeOpacity={0.85}
             >
-              <Text style={{ color: '#475569', fontWeight: 'bold', fontSize: 15 }}>Restablecer Pantalla</Text>
+              <Text style={{ color: '#5E544D', fontFamily: 'Inter_600SemiBold', fontSize: 15 }}>
+                Restablecer Pantalla
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -367,23 +426,43 @@ class RootErrorBoundary extends React.Component<
 }
 
 export default function App() {
+  const [fontsLoaded, fontError] = useFonts({
+    Fraunces_400Regular_Italic,
+    Fraunces_600SemiBold,
+    Fraunces_700Bold,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
+
+  if (!fontsLoaded && !fontError) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FAF7F2' }}>
+        <ActivityIndicator size="large" color="#C2415B" />
+      </View>
+    );
+  }
+
   return (
     <RootErrorBoundary>
-      <SafeAreaProvider>
-      <ProfileProvider>
-        <ThemeProvider>
-          <CoupleFeaturesProvider>
-            <CustomAlertProvider>
-              <AppLockGate>
-                <MainNavigator />
-                <FeatureModalHost />
-              </AppLockGate>
-              <ThemeSelectorModal />
-            </CustomAlertProvider>
-          </CoupleFeaturesProvider>
-        </ThemeProvider>
-      </ProfileProvider>
-    </SafeAreaProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <ProfileProvider>
+            <ThemeProvider>
+              <CoupleFeaturesProvider>
+                <CustomAlertProvider>
+                  <AppLockGate>
+                    <MainNavigator />
+                    <FeatureModalHost />
+                    <ThemeSelectorModal />
+                  </AppLockGate>
+                </CustomAlertProvider>
+              </CoupleFeaturesProvider>
+            </ThemeProvider>
+          </ProfileProvider>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
     </RootErrorBoundary>
   );
 }

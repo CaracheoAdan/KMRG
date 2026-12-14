@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import type { ThemePalette } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../theme/designSystem';
 import {
   StyleSheet,
   Text,
@@ -25,6 +32,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
 import { PressableScale } from '../components/ui/Kit';
 import { useProfile } from '../contexts/ProfileContext';
+import { getCurrentCoupleId, isSupabaseAuthEnabled } from '../services/SupabaseAuthService';
+import {
+  subscribeRealtimeCoupleStates,
+  subscribeRealtimeInteractions,
+} from '../services/RealtimeHub';
 import { useTheme } from '../contexts/ThemeContext';
 import { ThemeBackdrop } from '../components/ThemeBackdrop';
 import { AppHeader } from '../components/AppHeader';
@@ -116,11 +128,7 @@ import {
 } from '../services/CoupleSyncService';
 import { supabase } from '../config/supabase';
 
-const SERIF_FONT = Platform.select({
-  ios: 'Georgia',
-  android: 'serif',
-  default: 'Georgia, serif',
-});
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
@@ -386,55 +394,69 @@ export const GamesScreen: React.FC = () => {
     };
 
     preloadGameSounds();
-    const channel = supabase
-      .channel('kmrg-games-sync', {
-        config: {
-          broadcast: { ack: false, self: false },
-          presence: { key: currentProfile },
-        },
-      })
-      .on('broadcast', { event: 'games_state_update' }, ({ payload }: any) => {
-        if (payload?.state) {
-          handleIncomingGames(payload.state, payload.sender);
-        }
-      })
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'interactions' },
-        (payload: any) => {
-          if (payload.new?.type === 'sync_games_state') {
-            handleIncomingGames(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'couple_states' },
-        (payload: any) => {
-          if (payload.new?.state_key === 'sync_games_state') {
-            handleIncomingGames(payload.new?.payload, payload.new?.sender);
-          }
-        }
-      )
-      .on('presence', { event: 'sync' }, () => syncPartnerPresence(channel))
-      .on('presence', { event: 'join' }, () => syncPartnerPresence(channel))
-      .on('presence', { event: 'leave' }, () => syncPartnerPresence(channel))
-      .subscribe((status: string) => {
-        if (status === 'SUBSCRIBED') {
-          isChannelSubscribedRef.current = true;
-          void channel.track?.({ profile: currentProfile, activeGame: activeGameRef.current });
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          isChannelSubscribedRef.current = false;
-        }
-      });
+    let disposed = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let activeCoupleId: string | null = null;
 
-    gamesChannelRef.current = channel;
+    const unsubInteractions = subscribeRealtimeInteractions((row) => {
+      if (row.type === 'sync_games_state') {
+        handleIncomingGames(row.payload, typeof row.sender === 'string' ? row.sender : undefined);
+      }
+    });
+    const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
+      if (row.state_key === 'sync_games_state') {
+        handleIncomingGames(row.payload, typeof row.sender === 'string' ? row.sender : undefined);
+      }
+    });
+
+    void (async () => {
+      const coupleId = await getCurrentCoupleId();
+      if (disposed) return;
+      if (isSupabaseAuthEnabled() && !coupleId) return;
+      activeCoupleId = coupleId;
+      const topic = coupleId ? `kmrg-games-sync:${coupleId}` : 'kmrg-games-sync';
+
+      const ch = supabase
+        .channel(topic, {
+          config: {
+            broadcast: { ack: false, self: false },
+            presence: { key: currentProfile },
+          },
+        })
+        .on('broadcast', { event: 'games_state_update' }, ({ payload }: { payload?: Record<string, unknown> }) => {
+          if (activeCoupleId && payload?.coupleId && payload.coupleId !== activeCoupleId) {
+            return;
+          }
+          if (payload?.state) {
+            handleIncomingGames(payload.state, typeof payload.sender === 'string' ? payload.sender : undefined);
+          }
+        })
+        .on('presence', { event: 'sync' }, () => syncPartnerPresence(ch))
+        .on('presence', { event: 'join' }, () => syncPartnerPresence(ch))
+        .on('presence', { event: 'leave' }, () => syncPartnerPresence(ch))
+        .subscribe((status: string) => {
+          if (status === 'SUBSCRIBED') {
+            isChannelSubscribedRef.current = true;
+            void ch.track?.({ profile: currentProfile, activeGame: activeGameRef.current });
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            isChannelSubscribedRef.current = false;
+          }
+        });
+
+      channel = ch;
+      gamesChannelRef.current = ch;
+    })();
 
     return () => {
+      disposed = true;
       unsubHome();
+      unsubInteractions();
+      unsubCoupleStates();
       isChannelSubscribedRef.current = false;
       gamesChannelRef.current = null;
-      void supabase.removeChannel(channel);
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, [loadAll, currentProfile, partnerProfile]);
 
@@ -3018,15 +3040,15 @@ export const GamesScreen: React.FC = () => {
 
           return (
             <LinearGradient
-              colors={isDark ? ['#231a32', '#141020'] : [colors.primary, colors.primaryDark]}
+              colors={isDark ? [colors.surfaceElevated, colors.surface] : [colors.primary, colors.primaryDark]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={[
                 styles.lobbyScoreboard,
                 {
-                  borderColor: isDark ? `${colors.primary}55` : colors.primary,
-                  shadowColor: colors.primary,
+                  borderColor: isDark ? colors.hairline : colors.primary,
                 },
+                elevation(2, colors),
               ]}
             >
               <View style={styles.lobbyScoreTopRow}>
@@ -3042,8 +3064,8 @@ export const GamesScreen: React.FC = () => {
                       style={[
                         styles.lobbyAvatarCircle,
                         {
-                          backgroundColor: 'rgba(255,255,255,0.22)',
-                          borderColor: karlaLeading ? '#fde047' : 'rgba(255,255,255,0.7)',
+                          backgroundColor: isDark ? colors.accentSoft : 'rgba(255,255,255,0.22)',
+                          borderColor: karlaLeading ? '#fde047' : isDark ? colors.hairline : 'rgba(255,255,255,0.7)',
                           borderWidth: karlaLeading ? 2.4 : 1.5,
                         },
                       ]}
@@ -3051,7 +3073,7 @@ export const GamesScreen: React.FC = () => {
                       {karlaAvatarUri ? (
                         <Image source={{ uri: karlaAvatarUri }} style={styles.lobbyAvatarImg} />
                       ) : (
-                        <Text style={[styles.lobbyAvatarText, { color: '#ffffff' }]}>
+                        <Text style={[styles.lobbyAvatarText, { color: isDark ? colors.primary : '#ffffff' }]}>
                           {karlaName.charAt(0).toUpperCase()}
                         </Text>
                       )}
@@ -3063,12 +3085,12 @@ export const GamesScreen: React.FC = () => {
                     )}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.lobbyPlayerName, { color: '#ffffff' }]} numberOfLines={1}>
+                    <Text style={[styles.lobbyPlayerName, { color: isDark ? colors.text : '#ffffff' }]} numberOfLines={1}>
                       {karlaName}
                     </Text>
                     <View style={styles.lobbyScorePills}>
-                      <Text style={[styles.lobbyPoints, { color: '#fef08a' }]}>{lb.pointsKarla} pts</Text>
-                      <Text style={[styles.lobbyStars, { color: 'rgba(255,255,255,0.8)' }]}>• {lb.trophiesKarla}★</Text>
+                      <Text style={[styles.lobbyPoints, TYPE_SCALE.numeric, { color: isDark ? colors.warning : '#fef08a' }]}>{lb.pointsKarla} pts</Text>
+                      <Text style={[styles.lobbyStars, TYPE_SCALE.numeric, { color: isDark ? colors.textSecondary : 'rgba(255,255,255,0.85)' }]}>· {lb.trophiesKarla}★</Text>
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -3085,8 +3107,16 @@ export const GamesScreen: React.FC = () => {
                       <PochitoBear mood="feliz" size="sm" accessory={petMeta.accessory} />
                     </View>
                   </View>
-                  <View style={[styles.lobbyVsPill, { backgroundColor: 'rgba(255,255,255,0.2)', borderColor: 'rgba(255,255,255,0.38)' }]}>
-                    <Text style={[styles.lobbyVsPillText, { color: '#ffffff' }]}>DUELO</Text>
+                  <View
+                    style={[
+                      styles.lobbyVsPill,
+                      {
+                        backgroundColor: isDark ? colors.accentSoft : 'rgba(255,255,255,0.2)',
+                        borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.38)',
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.lobbyVsPillText, { color: isDark ? colors.primary : '#ffffff' }]}>DUELO</Text>
                   </View>
                 </TouchableOpacity>
 
@@ -3102,8 +3132,8 @@ export const GamesScreen: React.FC = () => {
                       style={[
                         styles.lobbyAvatarCircle,
                         {
-                          backgroundColor: 'rgba(255,255,255,0.22)',
-                          borderColor: javierLeading ? '#fde047' : 'rgba(255,255,255,0.7)',
+                          backgroundColor: isDark ? colors.accentSoft : 'rgba(255,255,255,0.22)',
+                          borderColor: javierLeading ? '#fde047' : isDark ? colors.hairline : 'rgba(255,255,255,0.7)',
                           borderWidth: javierLeading ? 2.4 : 1.5,
                         },
                       ]}
@@ -3111,7 +3141,7 @@ export const GamesScreen: React.FC = () => {
                       {javierAvatarUri ? (
                         <Image source={{ uri: javierAvatarUri }} style={styles.lobbyAvatarImg} />
                       ) : (
-                        <Text style={[styles.lobbyAvatarText, { color: '#ffffff' }]}>
+                        <Text style={[styles.lobbyAvatarText, { color: isDark ? colors.primary : '#ffffff' }]}>
                           {javierName.charAt(0).toUpperCase()}
                         </Text>
                       )}
@@ -3123,19 +3153,19 @@ export const GamesScreen: React.FC = () => {
                     )}
                   </View>
                   <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                    <Text style={[styles.lobbyPlayerName, { color: '#ffffff' }]} numberOfLines={1}>
+                    <Text style={[styles.lobbyPlayerName, { color: isDark ? colors.text : '#ffffff' }]} numberOfLines={1}>
                       {javierName}
                     </Text>
                     <View style={styles.lobbyScorePills}>
-                      <Text style={[styles.lobbyStars, { color: 'rgba(255,255,255,0.8)' }]}>{lb.trophiesJavier}★ •</Text>
-                      <Text style={[styles.lobbyPoints, { color: '#bae6fd' }]}>{lb.pointsJavier} pts</Text>
+                      <Text style={[styles.lobbyStars, TYPE_SCALE.numeric, { color: isDark ? colors.textSecondary : 'rgba(255,255,255,0.85)' }]}>{lb.trophiesJavier}★ ·</Text>
+                      <Text style={[styles.lobbyPoints, TYPE_SCALE.numeric, { color: isDark ? '#93C5E6' : '#bae6fd' }]}>{lb.pointsJavier} pts</Text>
                     </View>
                   </View>
                 </TouchableOpacity>
               </View>
 
               {/* Barra Visual del Duelo */}
-              <View style={[styles.duelTrack, { backgroundColor: 'rgba(255,255,255,0.18)' }]}>
+              <View style={[styles.duelTrack, { backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)' }]}>
                 <LinearGradient
                   colors={['#f9a8d4', '#f472b6']}
                   start={{ x: 0, y: 0 }}
@@ -3210,14 +3240,14 @@ export const GamesScreen: React.FC = () => {
               <PressableScale
                 key={g.id}
                 onPress={() => setPendingGameToLaunch(g.id)}
+                haptic
                 style={[
                   styles.lobbyCardOuter,
                   {
-                    borderColor: isMyTurn ? color : (isDark ? `${color}55` : `${color}3D`),
-                    borderWidth: isMyTurn ? 1.6 : 1,
-                    shadowColor: isMyTurn ? color : colors.shadow,
-                    shadowOpacity: isMyTurn ? 0.22 : 0.08,
+                    borderColor: isMyTurn ? color : colors.hairline,
+                    borderWidth: isMyTurn ? 1.5 : 1,
                   },
+                  elevation(isMyTurn ? 2 : 1, colors),
                 ]}
                 scaleTo={0.96}
                 accessibilityLabel={`Jugar ${g.label}`}
@@ -3295,6 +3325,7 @@ export const GamesScreen: React.FC = () => {
                       <Text
                         style={[
                           styles.lobbyCardMiniStats,
+                          TYPE_SCALE.numeric,
                           { color: colors.textSecondary },
                         ]}
                         numberOfLines={1}
@@ -3841,9 +3872,6 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flex: 1,
     width: '100%',
     borderRadius: 22,
-    shadowOffset: { width: 0, height: 6 },
-    shadowRadius: 12,
-    elevation: 4,
   },
   lobbyCardCompact: {
     flex: 1,
@@ -3886,9 +3914,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
   },
   lobbyCardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 15.5,
+    fontFamily: FONT_FAMILY.displaySemi,
     textAlign: 'left',
   },
   lobbyCardFooter: {
@@ -3931,25 +3958,21 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   launchModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
+    backgroundColor: c.overlay,
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
   launchModalCard: {
     width: '100%',
     maxWidth: 520,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
     borderWidth: 1,
     borderBottomWidth: 0,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.24,
-    shadowRadius: 22,
-    elevation: 16,
+    ...elevation(3, c),
   },
   launchHeroBanner: {
     width: '100%' as const,
@@ -4014,8 +4037,7 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   launchHeroTitle: {
     fontSize: 24,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
     color: '#ffffff',
     lineHeight: 28,
   },
@@ -4078,8 +4100,7 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   launchBigWins: {
     fontSize: 20,
-    fontWeight: '900',
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
   },
   launchModalPlayerWins: {
     fontSize: 11,
@@ -4146,14 +4167,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   lobbyScoreboard: {
     borderRadius: 20,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderWidth: 1.5,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.07,
-    shadowRadius: 10,
-    elevation: 3,
+    paddingVertical: SPACE[2],
+    paddingHorizontal: SPACE[3],
+    borderWidth: 1,
     marginTop: 2,
   },
   lobbyScoreTopRow: {
@@ -4206,9 +4222,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontWeight: '800',
   },
   lobbyPlayerName: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    fontFamily: SERIF_FONT,
+    fontSize: 13,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   lobbyScorePills: {
     flexDirection: 'row',
@@ -4289,17 +4304,18 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: SPACE[5],
   },
   modalCard: {
     width: '100%',
     maxWidth: 370,
     backgroundColor: c.surface,
-    borderRadius: 24,
-    padding: 22,
+    borderRadius: RADII.lg,
+    padding: SPACE[5],
+    ...elevation(3, c),
   },
   modalHeader: {
     flexDirection: 'row',
@@ -4308,15 +4324,14 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginBottom: 14,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 19,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
   },
   inputLabel: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#495057',
+    fontFamily: FONT_FAMILY.sansSemi,
+    color: c.textSecondary,
     marginBottom: 6,
     marginTop: 10,
   },

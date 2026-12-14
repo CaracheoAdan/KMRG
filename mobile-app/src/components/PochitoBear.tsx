@@ -1,5 +1,15 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { StyleSheet, Animated } from 'react-native';
+import React, { useEffect, useId } from 'react';
+import { StyleSheet } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import Svg, {
   Circle,
   Defs,
@@ -12,6 +22,8 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import { PetAccessoryType } from '../types';
+import { useReducedMotion } from './ui/Kit';
+import { SPRINGS } from '../theme/motion';
 
 export interface PochitoBearProps {
   mood?: 'feliz' | 'seria' | 'triste';
@@ -19,6 +31,7 @@ export interface PochitoBearProps {
   accessory?: PetAccessoryType;
   isAnimated?: boolean;
   isTickled?: boolean;
+  squashTrigger?: number;
 }
 
 /**
@@ -32,37 +45,52 @@ export const PochitoBear: React.FC<PochitoBearProps> = ({
   accessory = 'none',
   isAnimated = false,
   isTickled = false,
+  squashTrigger = 0,
 }) => {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '') || 'pochito';
-  const animBreath = useRef(new Animated.Value(1)).current;
+  const reducedMotion = useReducedMotion();
+  const breath = useSharedValue(1);
+  const squashX = useSharedValue(1);
+  const squashY = useSharedValue(1);
 
   useEffect(() => {
-    if (!isAnimated) {
-      animBreath.stopAnimation(() => {
-        animBreath.setValue(1);
-      });
+    if (!isAnimated || reducedMotion) {
+      cancelAnimation(breath);
+      breath.value = 1;
       return;
     }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(animBreath, {
-          toValue: 1.035,
-          duration: 1500,
-          useNativeDriver: true,
-        }),
-        Animated.timing(animBreath, {
-          toValue: 1,
-          duration: 1500,
-          useNativeDriver: true,
-        }),
-      ])
+    breath.value = withRepeat(
+      withSequence(
+        withTiming(1.035, { duration: 1500, easing: Easing.inOut(Easing.ease) }),
+        withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
     );
-    loop.start();
-    return () => {
-      loop.stop();
-    };
-  }, [isAnimated, animBreath]);
+    return () => cancelAnimation(breath);
+  }, [isAnimated, reducedMotion, breath]);
+
+  useEffect(() => {
+    if (reducedMotion || (!isTickled && squashTrigger <= 0)) return;
+    squashX.value = withSequence(
+      withSpring(1.12, SPRINGS.bouncy),
+      withSpring(0.95, SPRINGS.snappy),
+      withSpring(1, SPRINGS.snappy),
+    );
+    squashY.value = withSequence(
+      withSpring(0.9, SPRINGS.bouncy),
+      withSpring(1.08, SPRINGS.snappy),
+      withSpring(1, SPRINGS.snappy),
+    );
+  }, [isTickled, squashTrigger, reducedMotion, squashX, squashY]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [
+      { scaleX: breath.value * squashX.value },
+      { scaleY: breath.value * squashY.value },
+    ],
+  }));
 
   const widthMap = {
     sm: 48,
@@ -115,8 +143,8 @@ export const PochitoBear: React.FC<PochitoBearProps> = ({
         {
           width,
           height,
-          transform: [{ scale: animBreath }],
         },
+        animStyle,
       ]}
     >
       <Svg width={width} height={height} viewBox="0 0 140 155">

@@ -1,6 +1,17 @@
-import React from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
-import { FONTS, type ThemePalette } from '../../theme/designSystem';
+import React, { useEffect, useState } from 'react';
+import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Celebration } from '../ui/Celebration';
+import { Badge } from '../ui/Chip';
+import { PrimaryButton } from '../ui/Kit';
+import { NumberTicker } from '../ui/NumberTicker';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../../theme/designSystem';
 
 export interface MilestoneCelebrationModalProps {
   visible: boolean;
@@ -35,87 +46,78 @@ export const MilestoneCelebrationModal: React.FC<MilestoneCelebrationModalProps>
     onEditAnniversary,
     colors,
     primaryColor,
-    styles,
     celebrationInfo,
     timeTogether,
   }) => {
+    const [celebrationCount, setCelebrationCount] = useState(0);
+
+    useEffect(() => {
+      if (visible) {
+        setCelebrationCount((c) => c + 1);
+      }
+    }, [visible]);
+
     return (
-      <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { alignItems: 'center', paddingVertical: 22 }]}>
-            <View
-              style={{
-                width: 68,
-                height: 68,
-                borderRadius: 34,
-                backgroundColor: `${primaryColor}18`,
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: 10,
-                borderWidth: 2,
-                borderColor: `${primaryColor}45`,
-              }}
-            >
-              <Text style={{ fontSize: 34 }}>{celebrationInfo.emoji}</Text>
-            </View>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={onClose}
+      >
+        <View style={[localStyles.overlay, { backgroundColor: colors.overlay }]}>
+          <View
+            style={[
+              localStyles.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.hairline,
+              },
+              elevation(3, colors),
+            ]}
+          >
+            <Celebration trigger={celebrationCount} />
 
             <View
-              style={{
-                backgroundColor: `${primaryColor}18`,
-                paddingHorizontal: 12,
-                paddingVertical: 4,
-                borderRadius: 999,
-                marginBottom: 8,
-              }}
+              style={[
+                localStyles.emojiHalo,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: `${primaryColor}35`,
+                },
+              ]}
             >
-              <Text style={{ fontSize: 11, fontWeight: '800', color: primaryColor }}>
-                {celebrationInfo.badgeText.toUpperCase()}
-              </Text>
+              <Text style={localStyles.emoji}>{celebrationInfo.emoji}</Text>
             </View>
 
-            <Text
-              style={{
-                fontSize: 21,
-                fontWeight: '900',
-                color: colors.text,
-                textAlign: 'center',
-                marginBottom: 6,
-              }}
-            >
+            <Badge label={celebrationInfo.badgeText.toUpperCase()} tone="accent" />
+
+            <Text style={[localStyles.title, { color: colors.text }]}>
               {celebrationInfo.title}
             </Text>
 
             <View
-              style={{
-                width: '100%',
-                backgroundColor: `${primaryColor}12`,
-                borderWidth: 1,
-                borderColor: `${primaryColor}30`,
-                borderRadius: 16,
-                paddingVertical: 10,
-                paddingHorizontal: 14,
-                alignItems: 'center',
-                marginBottom: 10,
-              }}
+              style={[
+                localStyles.heroCountBox,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: `${primaryColor}28`,
+                },
+              ]}
             >
-              <Text
-                style={{
-                  fontSize: 34,
-                  fontWeight: '900',
-                  fontFamily: FONTS.serif,
-                  color: primaryColor,
-                  lineHeight: 38,
-                }}
-              >
-                {celebrationInfo.totalDays} Días Juntos
+              <Text style={[localStyles.heroCount, { color: primaryColor }]}>
+                <NumberTicker
+                  value={celebrationInfo.totalDays}
+                  style={[localStyles.heroCount, { color: primaryColor }]}
+                />{' '}
+                Días Juntos
               </Text>
               <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '700',
-                  color: colors.textSecondary,
-                  marginTop: 2,
-                }}
+                style={[
+                  TYPE_SCALE.caption,
+                  TYPE_SCALE.numeric,
+                  { color: colors.textSecondary, marginTop: 2 },
+                ]}
               >
                 {timeTogether.years > 0 ? `${timeTogether.years}a ` : ''}
                 {timeTogether.months > 0 ? `${timeTogether.months}m ` : ''}
@@ -123,131 +125,90 @@ export const MilestoneCelebrationModal: React.FC<MilestoneCelebrationModalProps>
               </Text>
             </View>
 
-            <Text
-              style={{
-                fontSize: 13.5,
-                color: colors.textSecondary,
-                textAlign: 'center',
-                paddingHorizontal: 8,
-                lineHeight: 20,
-                marginBottom: 16,
-              }}
-            >
+            <Text style={[localStyles.subtitle, { color: colors.textSecondary }]}>
               {celebrationInfo.subtitle}
             </Text>
 
             {/* Próximas Metas y Mesarios */}
             <View
-              style={{
-                width: '100%',
-                backgroundColor: colors.surfaceAlt,
-                borderRadius: 16,
-                padding: 14,
-                gap: 10,
-                borderWidth: 1,
-                borderColor: colors.border,
-                marginBottom: 16,
-              }}
+              style={[
+                localStyles.milestonesCard,
+                {
+                  backgroundColor: colors.surfaceAlt,
+                  borderColor: colors.hairline,
+                },
+              ]}
             >
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={{ fontSize: 18 }}>🥂</Text>
-                  <View>
-                    <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
+              <View style={localStyles.milestoneRow}>
+                <View style={localStyles.milestoneLeft}>
+                  <Text style={localStyles.milestoneEmoji}>🥂</Text>
+                  <View style={localStyles.milestoneTextCol}>
+                    <Text
+                      style={[
+                        localStyles.milestoneTitle,
+                        { color: colors.text },
+                      ]}
+                    >
                       Mesario #{celebrationInfo.nextMesarioNumber}
                     </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
+                    <Text
+                      style={[localStyles.milestoneSub, { color: colors.textMuted }]}
+                    >
                       Cada mes en su día especial
                     </Text>
                   </View>
                 </View>
-                <View
-                  style={{
-                    backgroundColor: `${primaryColor}18`,
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                  }}
-                >
-                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: primaryColor }}>
-                    En {celebrationInfo.nextMesarioDaysLeft}{' '}
-                    {celebrationInfo.nextMesarioDaysLeft === 1 ? 'día' : 'días'}
-                  </Text>
-                </View>
+                <Badge
+                  tone="accent"
+                  label={`En ${celebrationInfo.nextMesarioDaysLeft} ${
+                    celebrationInfo.nextMesarioDaysLeft === 1 ? 'día' : 'días'
+                  }`}
+                />
               </View>
 
-              <View style={{ height: 1, backgroundColor: colors.border }} />
+              <View style={[localStyles.divider, { backgroundColor: colors.hairline }]} />
 
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={{ fontSize: 18 }}>✨</Text>
-                  <View>
-                    <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
+              <View style={localStyles.milestoneRow}>
+                <View style={localStyles.milestoneLeft}>
+                  <Text style={localStyles.milestoneEmoji}>✨</Text>
+                  <View style={localStyles.milestoneTextCol}>
+                    <Text
+                      style={[
+                        localStyles.milestoneTitle,
+                        { color: colors.text },
+                      ]}
+                    >
                       Meta de {celebrationInfo.nextMilestoneDays} Días
                     </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted }}>
-                      Celebración de días redondos (100, 200, 365, 500...)
+                    <Text
+                      style={[localStyles.milestoneSub, { color: colors.textMuted }]}
+                    >
+                      Días redondos (100, 200, 365, 500...)
                     </Text>
                   </View>
                 </View>
-                <View
-                  style={{
-                    backgroundColor: '#fef3c7',
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                  }}
-                >
-                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#b45309' }}>
-                    En {celebrationInfo.nextMilestoneDaysLeft}d
-                  </Text>
-                </View>
+                <Badge
+                  tone="warning"
+                  label={`En ${celebrationInfo.nextMilestoneDaysLeft}d`}
+                />
               </View>
             </View>
 
-            <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-              <TouchableOpacity
+            <View style={localStyles.actionsRow}>
+              <PrimaryButton
+                variant="secondary"
+                size="sm"
+                label="Editar fecha"
                 onPress={onEditAnniversary}
-                style={{
-                  flex: 1,
-                  paddingVertical: 12,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  backgroundColor: colors.surfaceAlt,
-                  alignItems: 'center',
-                }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary }}>
-                  Editar fecha
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+                style={{ flex: 1 }}
+              />
+              <PrimaryButton
+                variant="primary"
+                size="sm"
+                label={celebrationInfo.isSpecialToday ? '¡Celebrar Juntos! 💜' : 'Cerrar'}
                 onPress={onClose}
-                style={{
-                  flex: 1.4,
-                  paddingVertical: 12,
-                  borderRadius: 14,
-                  backgroundColor: primaryColor,
-                  alignItems: 'center',
-                }}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#ffffff' }}>
-                  {celebrationInfo.isSpecialToday ? '¡Celebrar Juntos! 💜' : 'Cerrar'}
-                </Text>
-              </TouchableOpacity>
+                style={{ flex: 1.4 }}
+              />
             </View>
           </View>
         </View>
@@ -255,3 +216,107 @@ export const MilestoneCelebrationModal: React.FC<MilestoneCelebrationModalProps>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: SPACE[5],
+  },
+  card: {
+    width: '100%',
+    maxWidth: 390,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    padding: SPACE[5],
+    alignItems: 'center',
+    gap: SPACE[2],
+    position: 'relative',
+  },
+  emojiHalo: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emoji: {
+    fontSize: 32,
+  },
+  title: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  heroCountBox: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingVertical: SPACE[3],
+    paddingHorizontal: SPACE[4],
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  heroCount: {
+    fontSize: 30,
+    lineHeight: 36,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.5,
+  },
+  subtitle: {
+    ...TYPE_SCALE.callout,
+    textAlign: 'center',
+    paddingHorizontal: SPACE[2],
+    marginVertical: SPACE[1],
+  },
+  milestonesCard: {
+    width: '100%',
+    borderRadius: RADII.md,
+    padding: SPACE[3],
+    gap: SPACE[2],
+    borderWidth: 1,
+    marginBottom: SPACE[2],
+  },
+  milestoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACE[2],
+  },
+  milestoneLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[2],
+  },
+  milestoneEmoji: {
+    fontSize: 18,
+  },
+  milestoneTextCol: {
+    flex: 1,
+  },
+  milestoneTitle: {
+    fontSize: 13,
+    fontFamily: FONT_FAMILY.sansSemi,
+  },
+  milestoneSub: {
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sans,
+  },
+  divider: {
+    height: 1,
+    width: '100%',
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: SPACE[2],
+    width: '100%',
+    marginTop: SPACE[1],
+  },
+});

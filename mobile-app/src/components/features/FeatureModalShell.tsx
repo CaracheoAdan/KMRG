@@ -3,7 +3,6 @@ import {
   Modal,
   View,
   Text,
-  TouchableOpacity,
   ScrollView,
   StyleSheet,
   KeyboardAvoidingView,
@@ -12,12 +11,19 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
+import { IconButton } from '../ui/IconButton';
+import { PrimaryButton } from '../ui/Kit';
 import { useTheme } from '../../contexts/ThemeContext';
 import { ThemeBackdrop } from '../ThemeBackdrop';
 import { useCoupleFeatures } from '../../contexts/CoupleFeaturesContext';
-import { FONTS } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+} from '../../theme/designSystem';
 import { triggerLightTap } from '../../utils/haptics';
 
 /**
@@ -39,7 +45,7 @@ interface ShellProps extends FeatureModalProps {
   children: React.ReactNode;
 }
 
-/** Contenedor de pantalla completa con cabecera consistente y soporte de teclado. */
+/** Contenedor modal con cabecera editorial serena, gesto de cierre y soporte de teclado. */
 export const FeatureModalShell: React.FC<ShellProps> = ({
   visible,
   onClose,
@@ -50,7 +56,7 @@ export const FeatureModalShell: React.FC<ShellProps> = ({
   headerRight,
   children,
 }) => {
-  const { colors, primaryColor, isDark } = useTheme();
+  const { colors } = useTheme();
   const { canGoBackFeature } = useCoupleFeatures();
   const insets = useSafeAreaInsets();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -93,80 +99,90 @@ export const FeatureModalShell: React.FC<ShellProps> = ({
 
   if (!visible) return null;
 
+  const isIosSheet = Platform.OS === 'ios';
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['bottom']}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={onClose}
+      presentationStyle={isIosSheet ? 'pageSheet' : 'fullScreen'}
+    >
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.background }]}
+        edges={['bottom']}
+      >
         <ThemeBackdrop />
-        <View {...headerPanResponder.panHandlers}>
-          <LinearGradient
-            colors={isDark ? ['#231a32', '#141020'] : [primaryColor, colors.primaryDark]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={[
-              styles.heroHeaderGradient,
-              {
-                paddingTop: Math.max(insets.top, 10) + 4,
-                shadowColor: isDark ? '#000000' : primaryColor,
-              },
-            ]}
-          >
-            {icon ? (
-              <View style={styles.heroWatermark} pointerEvents="none">
-                <Ionicons name={icon as any} size={86} color="#ffffff" />
-              </View>
-            ) : null}
+        <View
+          {...headerPanResponder.panHandlers}
+          style={[
+            styles.sereneHeader,
+            {
+              backgroundColor: colors.background,
+              borderBottomColor: colors.hairline,
+              paddingTop: isIosSheet ? SPACE[2] : Math.max(insets.top, SPACE[2]) + 4,
+            },
+          ]}
+        >
+          <View style={styles.dragPillWrap}>
+            <View
+              style={[
+                styles.dragPill,
+                {
+                  backgroundColor: colors.isDark
+                    ? 'rgba(255, 245, 235, 0.22)'
+                    : 'rgba(28, 23, 20, 0.16)',
+                },
+              ]}
+            />
+          </View>
 
-            <View style={styles.dragPillWrap}>
-              <View style={[styles.dragPill, { backgroundColor: 'rgba(255,255,255,0.42)' }]} />
-            </View>
+          <View style={styles.header}>
+            <IconButton
+              icon={canGoBackFeature ? 'chevron-back' : 'chevron-down'}
+              variant="tinted"
+              size={44}
+              iconSize={20}
+              iconColor={colors.text}
+              onPress={onClose}
+              accessibilityLabel={canGoBackFeature ? 'Volver atrás' : 'Cerrar'}
+            />
 
-            <View style={styles.header}>
-              <TouchableOpacity
-                onPress={() => {
-                  triggerLightTap();
-                  onClose();
-                }}
-                style={styles.closeBtn}
-                accessibilityRole="button"
-                accessibilityLabel={canGoBackFeature ? 'Volver atrás' : 'Cerrar'}
-              >
-                <Ionicons
-                  name={canGoBackFeature ? 'chevron-back' : 'chevron-down'}
-                  size={20}
-                  color="#ffffff"
-                />
-              </TouchableOpacity>
-
-              <View style={styles.titleWrap}>
-                <View style={styles.titleRow}>
-                  {icon ? (
-                    <View style={styles.headerIconPill}>
-                      <Ionicons name={icon as any} size={15} color="#ffffff" />
-                    </View>
-                  ) : null}
-                  <Text
-                    style={styles.title}
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.2}
+            <View style={styles.titleWrap}>
+              <View style={styles.titleRow}>
+                {icon ? (
+                  <View
+                    style={[
+                      styles.headerIconPill,
+                      { backgroundColor: colors.accentSoft },
+                    ]}
                   >
-                    {title}
-                  </Text>
-                </View>
-                {subtitle ? (
-                  <Text
-                    style={styles.subtitle}
-                    numberOfLines={1}
-                    maxFontSizeMultiplier={1.2}
-                  >
-                    {subtitle}
-                  </Text>
+                    <Ionicons name={icon} size={15} color={colors.primary} />
+                  </View>
                 ) : null}
+                <Text
+                  style={[styles.title, { color: colors.text }]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.2}
+                >
+                  {title}
+                </Text>
               </View>
-
-              {headerRight ? <View style={styles.headerRight}>{headerRight}</View> : null}
+              {subtitle ? (
+                <Text
+                  style={[styles.subtitle, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.2}
+                >
+                  {subtitle}
+                </Text>
+              ) : null}
             </View>
-          </LinearGradient>
+
+            {headerRight ? <View style={styles.headerRight}>{headerRight}</View> : null}
+          </View>
         </View>
+
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -193,14 +209,21 @@ export const FeatureModalShell: React.FC<ShellProps> = ({
   );
 };
 
-/** Tarjeta básica temática reutilizable dentro de los modales. */
-export const FeatureCard: React.FC<{ children: React.ReactNode; style?: any }> = ({ children, style }) => {
+/** Tarjeta básica temática alineada con SurfaceCard Velada. */
+export const FeatureCard: React.FC<{ children: React.ReactNode; style?: any }> = ({
+  children,
+  style,
+}) => {
   const { colors } = useTheme();
   return (
     <View
       style={[
         styles.card,
-        { backgroundColor: colors.surface, borderColor: colors.border, shadowColor: colors.shadow },
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.hairline,
+        },
+        elevation(1, colors),
         style,
       ]}
     >
@@ -209,7 +232,7 @@ export const FeatureCard: React.FC<{ children: React.ReactNode; style?: any }> =
   );
 };
 
-/** Botón primario temático con degradado editorial y feedback háptico. */
+/** Botón primario temático alineado con PrimaryButton Velada. */
 export const FeatureButton: React.FC<{
   label: string;
   onPress: () => void;
@@ -218,164 +241,69 @@ export const FeatureButton: React.FC<{
   variant?: 'primary' | 'ghost' | 'danger';
   style?: any;
 }> = ({ label, onPress, icon, disabled, variant = 'primary', style }) => {
-  const { colors, primaryColor } = useTheme();
-  const fg = variant === 'ghost' ? colors.text : colors.primaryOn;
-
-  const handlePress = () => {
-    triggerLightTap();
-    onPress();
-  };
-
-  if (variant === 'primary') {
-    return (
-      <TouchableOpacity
-        onPress={handlePress}
-        disabled={disabled}
-        activeOpacity={0.86}
-        style={[
-          styles.btnGradientWrap,
-          { shadowColor: primaryColor, opacity: disabled ? 0.5 : 1 },
-          style,
-        ]}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-      >
-        <LinearGradient
-          colors={[primaryColor, colors.primaryDark]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.btn}
-        >
-          {icon ? <Ionicons name={icon as any} size={18} color={fg} /> : null}
-          <Text style={[styles.btnText, { color: fg }]}>{label}</Text>
-        </LinearGradient>
-      </TouchableOpacity>
-    );
-  }
-
-  const bg = variant === 'danger' ? colors.danger : colors.surfaceAlt;
+  const mappedVariant = variant === 'ghost' ? 'secondary' : variant;
   return (
-    <TouchableOpacity
-      onPress={handlePress}
+    <PrimaryButton
+      label={label}
+      onPress={onPress}
+      icon={icon}
       disabled={disabled}
-      activeOpacity={0.85}
-      style={[
-        styles.btn,
-        {
-          backgroundColor: bg,
-          borderWidth: variant === 'ghost' ? 1 : 0,
-          borderColor: colors.border,
-          opacity: disabled ? 0.5 : 1,
-        },
-        style,
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-    >
-      {icon ? <Ionicons name={icon as any} size={18} color={fg} /> : null}
-      <Text style={[styles.btnText, { color: fg }]}>{label}</Text>
-    </TouchableOpacity>
+      variant={mappedVariant}
+      style={style}
+    />
   );
 };
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
-  heroHeaderGradient: {
-    borderBottomLeftRadius: 26,
-    borderBottomRightRadius: 26,
-    overflow: 'hidden',
-    position: 'relative',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  heroWatermark: {
-    position: 'absolute',
-    right: -14,
-    bottom: -22,
-    opacity: 0.12,
-    transform: [{ rotate: '-14deg' }],
+  sereneHeader: {
+    borderBottomWidth: 1,
   },
   dragPillWrap: {
     alignItems: 'center',
     paddingTop: 2,
-    paddingBottom: 6,
+    paddingBottom: SPACE[2],
   },
   dragPill: {
-    width: 38,
+    width: 36,
     height: 4,
-    borderRadius: 2,
+    borderRadius: 999,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: SPACE[4],
     paddingTop: 2,
-    paddingBottom: 16,
-    gap: 12,
-  },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingBottom: SPACE[3],
+    gap: SPACE[3],
   },
   headerIconPill: {
-    width: 26,
-    height: 26,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    width: 28,
+    height: 28,
+    borderRadius: RADII.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },
   titleWrap: { flex: 1 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE[2] },
   title: {
-    fontSize: 20,
-    fontWeight: '800',
-    fontFamily: FONTS.serif,
-    color: '#ffffff',
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
     flexShrink: 1,
   },
   subtitle: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.85)',
-    marginTop: 3,
+    ...TYPE_SCALE.caption,
+    marginTop: 2,
   },
   headerRight: { alignItems: 'flex-end' },
-  content: { padding: 16, paddingBottom: 48, gap: 14 },
-  contentNoScroll: { padding: 16 },
+  content: { padding: SPACE[4], paddingBottom: SPACE[12], gap: SPACE[3] },
+  contentNoScroll: { padding: SPACE[4] },
   card: {
-    borderRadius: 22,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.07,
-    shadowRadius: 12,
-    elevation: 3,
+    padding: SPACE[4],
   },
-  btnGradientWrap: {
-    borderRadius: 16,
-    overflow: 'hidden',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.28,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  btn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: 48,
-    paddingHorizontal: 18,
-    borderRadius: 16,
-  },
-  btnText: { fontSize: 15, fontWeight: '800' },
 });

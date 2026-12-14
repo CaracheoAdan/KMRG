@@ -48,7 +48,8 @@ export interface ThemeComboPreset {
 }
 
 export const THEME_COLOR_PRESETS: ThemeColorPreset[] = [
-  // ===== ROMÁNTICOS & PASTEL (9) =====
+  // ===== ROMÁNTICOS & PASTEL (10) =====
+  { id: 'granada', name: 'Granada Velada', category: 'romantico', hex: '#C2415B', lightHex: '#F7E3E6', bgLight: '#FAF7F2', bgDark: '#0F0D0C', paperLight: '#FFFFFF', emoji: '🕯️' },
   { id: 'coral', name: 'Rosa Coral', category: 'romantico', hex: '#f43f5e', lightHex: '#ffe4e6', bgLight: '#fff1f2', bgDark: '#1c0d13', paperLight: '#fffafa', emoji: '💖' },
   { id: 'pink', name: 'Sakura Pastel', category: 'romantico', hex: '#ec4899', lightHex: '#fce7f3', bgLight: '#fdf2f8', bgDark: '#1b0d17', paperLight: '#fffafd', emoji: '🌸' },
   { id: 'strawberry', name: 'Fresa Crema', category: 'romantico', hex: '#fb7185', lightHex: '#ffe4e6', bgLight: '#fff5f7', bgDark: '#1f0f15', paperLight: '#fffbfc', emoji: '🍓' },
@@ -96,7 +97,7 @@ export const THEME_COLOR_PRESETS: ThemeColorPreset[] = [
 ];
 
 export const THEME_MATERIAL_PRESETS: ThemeMaterialPreset[] = [
-  { id: 'clasico', name: 'Clásico', desc: 'Limpio y equilibrado', icon: 'layers-outline' },
+  { id: 'clasico', name: 'Velada', desc: 'Cálido, íntimo y editorial', icon: 'layers-outline' },
   { id: 'cristal', name: 'Cristal', desc: 'Vidrio translúcido (Glass)', icon: 'sparkles-outline' },
   { id: 'papel', name: 'Papel', desc: 'Algodón editorial cálido', icon: 'document-text-outline' },
   { id: 'terciopelo', name: 'Terciopelo', desc: 'Profundo y envolvente', icon: 'heart-outline' },
@@ -138,6 +139,15 @@ export const THEME_TEXTURE_PRESETS: ThemeTexturePreset[] = [
 ];
 
 export const THEME_COMBO_PRESETS: ThemeComboPreset[] = [
+  {
+    id: 'velada',
+    name: 'Velada',
+    subtitle: 'Granada · Velada · Lino',
+    colorId: 'granada',
+    materialId: 'clasico',
+    textureId: 'ninguna',
+    dark: false,
+  },
   {
     id: 'sakura_glass',
     name: 'Cristal Sakura',

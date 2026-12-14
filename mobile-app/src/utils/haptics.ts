@@ -19,6 +19,22 @@ export function triggerLightTap(): void {
   } catch {}
 }
 
+/** Feedback sutil de selección para chips, tabs y controles segmentados. */
+export function triggerSelection(): void {
+  if (!canVibrate()) return;
+  try {
+    void HapticsMod.selectionAsync();
+  } catch {}
+}
+
+/** Advertencia táctil sutil para acciones de atención o error. */
+export function triggerWarning(): void {
+  if (!canVibrate()) return;
+  try {
+    void HapticsMod.notificationAsync(HapticsMod.NotificationFeedbackType.Warning);
+  } catch {}
+}
+
 /** Confirmación suave al completar una acción (ej. abrir sobre, guardar o alimentar a Pochito). */
 export function triggerSoftSuccess(): void {
   if (!canVibrate()) return;

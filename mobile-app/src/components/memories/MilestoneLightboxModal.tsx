@@ -1,13 +1,18 @@
 import React, { useRef } from 'react';
-import {
-  Image,
-  Modal,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Image, Modal, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
+import { IconButton } from '../ui/IconButton';
+import { PressableScale, PrimaryButton } from '../ui/Kit';
+import { useTheme } from '../../contexts/ThemeContext';
 import { formatDisplayDate } from '../../services/StorageService';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+} from '../../theme/designSystem';
+import { triggerLightTap } from '../../utils/haptics';
 import type { Milestone } from '../../types';
 
 export interface MilestoneLightboxModalProps {
@@ -42,6 +47,7 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
     onEditMilestone,
     onDeleteMilestone,
   }) => {
+    const { colors } = useTheme();
     const photoPinchStartDistRef = useRef<number | null>(null);
     const photoPinchBaseScaleRef = useRef<number>(1);
     const swipeStartXRef = useRef<number | null>(null);
@@ -52,10 +58,21 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
         visible={Boolean(selectedMilestone)}
         animationType="fade"
         transparent={true}
+        statusBarTranslucent
         onRequestClose={onClose}
       >
-        <View style={styles.detailModalOverlay}>
-          <View style={styles.detailCard}>
+        <View style={[styles.detailModalOverlay, { backgroundColor: colors.overlay }]}>
+          <View
+            style={[
+              styles.detailCard,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.hairline,
+                borderWidth: 1,
+              },
+              elevation(3, colors),
+            ]}
+          >
             {selectedMilestone &&
               (() => {
                 const navList = filteredAlbumMilestones.some((m) => m.id === selectedMilestone.id)
@@ -116,9 +133,11 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                             const dy = changed.pageY - swipeStartYRef.current;
                             if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
                               if (dx < 0 && hasNext) {
+                                triggerLightTap();
                                 setPhotoZoomScale(1);
                                 onSelectMilestone(navList[currentIdx + 1]);
                               } else if (dx > 0 && hasPrev) {
+                                triggerLightTap();
                                 setPhotoZoomScale(1);
                                 onSelectMilestone(navList[currentIdx - 1]);
                               }
@@ -141,7 +160,7 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                       <View style={styles.detailTopOverlayRow}>
                         {currentIdx >= 0 ? (
                           <View style={styles.detailCounterPill}>
-                            <Text style={styles.detailCounterText}>
+                            <Text style={[styles.detailCounterText, TYPE_SCALE.numeric]}>
                               {currentIdx + 1} / {navList.length}
                             </Text>
                           </View>
@@ -150,20 +169,26 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                         )}
 
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <TouchableOpacity
+                          <IconButton
+                            icon="share-outline"
+                            variant="plain"
+                            size={44}
+                            iconSize={18}
+                            iconColor="#ffffff"
+                            style={localStyles.overlayIconBtn}
                             onPress={() => void onShareMilestone(selectedMilestone)}
-                            style={styles.detailOverlayCircleBtn}
                             accessibilityLabel="Compartir recuerdo"
-                          >
-                            <Ionicons name="share-outline" size={18} color="#ffffff" />
-                          </TouchableOpacity>
-                          <TouchableOpacity
+                          />
+                          <IconButton
+                            icon="close"
+                            variant="plain"
+                            size={44}
+                            iconSize={20}
+                            iconColor="#ffffff"
+                            style={localStyles.overlayIconBtn}
                             onPress={onClose}
-                            style={styles.detailOverlayCircleBtn}
                             accessibilityLabel="Cerrar visor"
-                          >
-                            <Ionicons name="close" size={20} color="#ffffff" />
-                          </TouchableOpacity>
+                          />
                         </View>
                       </View>
 
@@ -171,37 +196,48 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                         {[1, 2, 3].map((scaleVal) => {
                           const active = Math.round(photoZoomScale) === scaleVal;
                           return (
-                            <TouchableOpacity
+                            <PressableScale
                               key={scaleVal}
-                              onPress={() => setPhotoZoomScale(scaleVal)}
+                              onPress={() => {
+                                triggerLightTap();
+                                setPhotoZoomScale(scaleVal);
+                              }}
                               style={[
                                 styles.photoZoomChip,
                                 active && { backgroundColor: primaryColor },
                               ]}
                             >
-                              <Text style={styles.photoZoomChipText}>{scaleVal}x</Text>
-                            </TouchableOpacity>
+                              <Text style={[styles.photoZoomChipText, TYPE_SCALE.numeric]}>
+                                {scaleVal}x
+                              </Text>
+                            </PressableScale>
                           );
                         })}
                       </View>
 
                       {hasPrev && (
-                        <TouchableOpacity
+                        <IconButton
+                          icon="chevron-back"
+                          variant="plain"
+                          size={44}
+                          iconSize={20}
+                          iconColor="#ffffff"
+                          style={[localStyles.navArrow, { left: 10 }]}
                           onPress={() => onSelectMilestone(navList[currentIdx - 1])}
-                          style={[styles.detailNavArrow, { left: 10 }]}
                           accessibilityLabel="Foto anterior"
-                        >
-                          <Ionicons name="chevron-back" size={20} color="#ffffff" />
-                        </TouchableOpacity>
+                        />
                       )}
                       {hasNext && (
-                        <TouchableOpacity
+                        <IconButton
+                          icon="chevron-forward"
+                          variant="plain"
+                          size={44}
+                          iconSize={20}
+                          iconColor="#ffffff"
+                          style={[localStyles.navArrow, { right: 10 }]}
                           onPress={() => onSelectMilestone(navList[currentIdx + 1])}
-                          style={[styles.detailNavArrow, { right: 10 }]}
                           accessibilityLabel="Foto siguiente"
-                        >
-                          <Ionicons name="chevron-forward" size={20} color="#ffffff" />
-                        </TouchableOpacity>
+                        />
                       )}
                     </View>
 
@@ -209,7 +245,7 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                       <View style={styles.detailMetaRow}>
                         <View style={styles.detailDateRow}>
                           <Ionicons name="calendar-outline" size={15} color={primaryColor} />
-                          <Text style={styles.detailDate}>
+                          <Text style={[styles.detailDate, TYPE_SCALE.numeric, { color: primaryColor }]}>
                             {formatDisplayDate(selectedMilestone.date, {
                               weekday: 'long',
                               day: 'numeric',
@@ -223,7 +259,7 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                           <View
                             style={[
                               styles.detailAuthorPill,
-                              { backgroundColor: `${primaryColor}15` },
+                              { backgroundColor: colors.accentSoft },
                             ]}
                           >
                             <Ionicons name="person" size={11} color={primaryColor} />
@@ -234,50 +270,44 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
                         ) : null}
                       </View>
 
-                      <Text style={styles.detailTitle}>{selectedMilestone.title}</Text>
+                      <Text
+                        style={[
+                          styles.detailTitle,
+                          { color: colors.text, fontFamily: FONT_FAMILY.display },
+                        ]}
+                      >
+                        {selectedMilestone.title}
+                      </Text>
 
-                      <View style={styles.detailActionsRow}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <TouchableOpacity
+                      <View
+                        style={[
+                          styles.detailActionsRow,
+                          { borderTopColor: colors.hairline },
+                        ]}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE[2] }}>
+                          <PrimaryButton
+                            variant="secondary"
+                            size="sm"
+                            icon="pencil"
+                            label="Editar"
                             onPress={() => onEditMilestone(selectedMilestone)}
-                            style={[
-                              styles.deleteMilestoneBtn,
-                              {
-                                backgroundColor: `${primaryColor}15`,
-                                borderColor: `${primaryColor}35`,
-                                borderWidth: 1,
-                              },
-                            ]}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="pencil" size={15} color={primaryColor} />
-                            <Text style={[styles.deleteMilestoneText, { color: primaryColor }]}>
-                              Editar
-                            </Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
+                          />
+                          <PrimaryButton
+                            variant="danger"
+                            size="sm"
+                            icon="trash-outline"
+                            label="Eliminar"
                             onPress={() => onDeleteMilestone(selectedMilestone)}
-                            style={[
-                              styles.deleteMilestoneBtn,
-                              { borderColor: `${primaryColor}30` },
-                            ]}
-                            activeOpacity={0.8}
-                          >
-                            <Ionicons name="trash-outline" size={16} color={primaryColor} />
-                            <Text style={[styles.deleteMilestoneText, { color: primaryColor }]}>
-                              Eliminar
-                            </Text>
-                          </TouchableOpacity>
+                          />
                         </View>
 
-                        <TouchableOpacity
+                        <PrimaryButton
+                          variant="ghost"
+                          size="sm"
+                          label="Cerrar"
                           onPress={onClose}
-                          style={styles.closeMilestoneBtn}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.closeMilestoneText}>Cerrar</Text>
-                        </TouchableOpacity>
+                        />
                       </View>
                     </View>
                   </>
@@ -289,3 +319,16 @@ export const MilestoneLightboxModal: React.FC<MilestoneLightboxModalProps> = Rea
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  overlayIconBtn: {
+    backgroundColor: 'rgba(15, 13, 12, 0.56)',
+    borderRadius: RADII.pill,
+  },
+  navArrow: {
+    position: 'absolute',
+    top: '42%',
+    backgroundColor: 'rgba(15, 13, 12, 0.56)',
+    borderRadius: RADII.pill,
+  },
+});

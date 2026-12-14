@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { ThemePalette } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../theme/designSystem';
 import {
   StyleSheet,
   Text,
@@ -19,12 +26,15 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SupabaseMediaService } from '../services/SupabaseMediaService';
-import { triggerLightTap, triggerSoftSuccess } from '../utils/haptics';
+import { triggerLightTap, triggerSelection, triggerSoftSuccess } from '../utils/haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
-import { PressableScale, EmptyState } from '../components/ui/Kit';
+import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { RootTabParamList } from '../types';
+import { PressableScale, EmptyState, PrimaryButton } from '../components/ui/Kit';
+import { Chip } from '../components/ui/Chip';
 import { UserProfile, Message } from '../types';
 import {
   createSupabaseMessage,
@@ -49,11 +59,7 @@ import { sendPartnerPushNotification } from '../services/NotificationService';
 import { getHomeState, saveHomeState, DEFAULT_HOME_STATE } from '../services/CoupleSyncService';
 import { HomeState } from '../types';
 
-const SERIF_FONT = Platform.select({
-  ios: 'Georgia',
-  android: 'serif',
-  default: 'Georgia, serif',
-});
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 const PRESET_COLORS = [
   { hex: '#e63946', label: 'Rojo' },
@@ -96,7 +102,7 @@ const MiniPartnerAvatar: React.FC<{
   );
 };
 
-export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const WriteScreen: React.FC<BottomTabScreenProps<RootTabParamList, 'Escribir'>> = ({ navigation }) => {
   const { colors, isDark, primaryColor } = useTheme();
   const { profile: ctxProfile, getDisplayName, getAvatarUri } = useProfile();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -447,7 +453,7 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             Animated.timing(sealAnim, {
               toValue: 1,
               duration: 650,
-              useNativeDriver: true,
+              useNativeDriver: Platform.OS !== 'web',
             }),
             Animated.delay(200),
           ]).start(() => {
@@ -485,7 +491,7 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <LinearGradient
           colors={
             isDark
-              ? ['#231a32', '#141020']
+              ? [colors.surfaceElevated, colors.surface]
               : [colors.primary, colors.primaryDark]
           }
           start={{ x: 0, y: 0 }}
@@ -494,32 +500,43 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             styles.writeHeroBanner,
             isKeyboardVisible && activeTab === 'write' && styles.writeHeroBannerCompact,
             {
-              borderColor: isDark ? `${colors.primary}45` : colors.primary,
-              borderRadius: isKeyboardVisible && activeTab === 'write' ? 16 : 20,
+              borderColor: isDark ? colors.hairline : colors.primary,
+              borderRadius: isKeyboardVisible && activeTab === 'write' ? 16 : 22,
             },
+            elevation(2, colors),
           ]}
         >
           <View style={styles.writeHeroTop}>
-            <View style={[styles.recipientAvatarRing, { borderColor: 'rgba(255,255,255,0.65)' }]}>
+            <View
+              style={[
+                styles.recipientAvatarRing,
+                { borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.6)' },
+              ]}
+            >
               <MiniPartnerAvatar
                 uri={recipientAvatarUri}
                 name={recipientDisplay}
                 size={isKeyboardVisible && activeTab === 'write' ? 24 : 32}
-                bgColor="rgba(255,255,255,0.22)"
-                textColor="#ffffff"
+                bgColor={isDark ? colors.accentSoft : 'rgba(255,255,255,0.22)'}
+                textColor={isDark ? colors.primary : '#ffffff'}
               />
             </View>
             <View style={{ flex: 1 }}>
               {!(isKeyboardVisible && activeTab === 'write') && (
-                <Text style={[styles.writeHeroEyebrow, { color: 'rgba(255,255,255,0.82)' }]}>
+                <Text
+                  style={[
+                    styles.writeHeroEyebrow,
+                    { color: isDark ? colors.primary : 'rgba(255,255,255,0.84)' },
+                  ]}
+                >
                   {editingMessageId ? 'EDITANDO CARTA' : 'BUZÓN DE AMOR'}
                 </Text>
               )}
               <Text
                 style={[
                   styles.title,
-                  { color: '#ffffff' },
-                  isKeyboardVisible && activeTab === 'write' && { fontSize: 15 },
+                  { color: isDark ? colors.text : '#ffffff', fontFamily: FONT_FAMILY.display },
+                  isKeyboardVisible && activeTab === 'write' && { fontSize: 16 },
                 ]}
                 numberOfLines={1}
               >
@@ -529,26 +546,38 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             {isKeyboardVisible && activeTab === 'write' && (
               <TouchableOpacity
                 onPress={() => Keyboard.dismiss()}
-                style={styles.keyboardDonePill}
+                style={[
+                  styles.keyboardDonePill,
+                  isDark && { backgroundColor: colors.accentSoft, borderColor: colors.hairline },
+                ]}
                 activeOpacity={0.8}
               >
-                <Ionicons name="checkmark" size={14} color="#ffffff" />
-                <Text style={styles.keyboardDoneText}>Listo</Text>
+                <Ionicons name="checkmark" size={14} color={isDark ? colors.primary : '#ffffff'} />
+                <Text style={[styles.keyboardDoneText, isDark && { color: colors.primary }]}>Listo</Text>
               </TouchableOpacity>
             )}
           </View>
 
           {!(isKeyboardVisible && activeTab === 'write') && (
-            <View style={[styles.tabSwitch, { backgroundColor: 'rgba(255,255,255,0.16)', borderColor: 'rgba(255,255,255,0.28)' }]}>
+            <View
+              style={[
+                styles.tabSwitch,
+                {
+                  backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.16)',
+                  borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.26)',
+                },
+              ]}
+            >
               <PressableScale
                 onPress={() => {
+                  triggerSelection();
                   if (editingMessageId) setEditingMessageId(null);
                   setActiveTab('write');
                 }}
                 style={[
                   styles.tabBtn,
                   activeTab === 'write'
-                    ? { backgroundColor: '#ffffff' }
+                    ? { backgroundColor: isDark ? colors.primary : '#ffffff' }
                     : { backgroundColor: 'transparent' },
                 ]}
                 scaleTo={0.96}
@@ -556,14 +585,22 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <Ionicons
                   name={activeTab === 'write' ? 'create-outline' : 'pencil'}
                   size={15}
-                  color={activeTab === 'write' ? colors.primary : 'rgba(255,255,255,0.85)'}
+                  color={
+                    activeTab === 'write'
+                      ? isDark
+                        ? colors.primaryOn
+                        : colors.primary
+                      : isDark
+                        ? colors.textSecondary
+                        : 'rgba(255,255,255,0.88)'
+                  }
                 />
                 <Text
                   style={[
                     styles.tabBtnText,
                     activeTab === 'write'
-                      ? { color: colors.primary, fontWeight: '800' }
-                      : { color: 'rgba(255,255,255,0.9)' },
+                      ? { color: isDark ? colors.primaryOn : colors.primary, fontFamily: FONT_FAMILY.sansSemi }
+                      : { color: isDark ? colors.textSecondary : 'rgba(255,255,255,0.9)' },
                   ]}
                 >
                   Escribir
@@ -571,12 +608,13 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </PressableScale>
               <PressableScale
                 onPress={() => {
+                  triggerSelection();
                   setActiveTab('sent');
                 }}
                 style={[
                   styles.tabBtn,
                   activeTab === 'sent'
-                    ? { backgroundColor: '#ffffff' }
+                    ? { backgroundColor: isDark ? colors.primary : '#ffffff' }
                     : { backgroundColor: 'transparent' },
                 ]}
                 scaleTo={0.96}
@@ -584,14 +622,23 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <Ionicons
                   name={activeTab === 'sent' ? 'mail-open' : 'mail-outline'}
                   size={15}
-                  color={activeTab === 'sent' ? colors.primary : 'rgba(255,255,255,0.85)'}
+                  color={
+                    activeTab === 'sent'
+                      ? isDark
+                        ? colors.primaryOn
+                        : colors.primary
+                      : isDark
+                        ? colors.textSecondary
+                        : 'rgba(255,255,255,0.88)'
+                  }
                 />
                 <Text
                   style={[
                     styles.tabBtnText,
+                    TYPE_SCALE.numeric,
                     activeTab === 'sent'
-                      ? { color: colors.primary, fontWeight: '800' }
-                      : { color: 'rgba(255,255,255,0.9)' },
+                      ? { color: isDark ? colors.primaryOn : colors.primary, fontFamily: FONT_FAMILY.sansSemi }
+                      : { color: isDark ? colors.textSecondary : 'rgba(255,255,255,0.9)' },
                   ]}
                 >
                   Enviadas ({sentLetters.length})
@@ -635,10 +682,11 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 styles.paperSheet,
                 {
                   backgroundColor: colors.paper,
-                  borderColor: colors.border,
+                  borderColor: colors.hairline,
                   borderTopColor: themeColor,
-                  borderTopWidth: 4,
+                  borderTopWidth: 3.5,
                 },
+                elevation(2, colors),
               ]}
             >
               {/* Banda superior tipo sello postal (se oculta al escribir para dar más espacio) */}
@@ -697,26 +745,12 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                     { label: 'Amo de ti...', starter: 'Lo que más amo de ti es ' },
                     { label: 'Te prometo...', starter: 'Te prometo que siempre ' },
                   ].map((prompt) => (
-                    <TouchableOpacity
+                    <Chip
                       key={prompt.label}
-                      onPress={() => {
-                        triggerLightTap();
-                        setContent(prompt.starter);
-                      }}
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: 999,
-                        backgroundColor: `${themeColor}14`,
-                        borderWidth: 1,
-                        borderColor: `${themeColor}35`,
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: themeColor }}>
-                        {prompt.label}
-                      </Text>
-                    </TouchableOpacity>
+                      label={prompt.label}
+                      tone="accent"
+                      onPress={() => setContent(prompt.starter)}
+                    />
                   ))}
                 </ScrollView>
               )}
@@ -823,7 +857,13 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             </View>
 
             {/* Opciones: Fecha de apertura y selector de color */}
-            <View style={[styles.envelopeConfigCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View
+              style={[
+                styles.envelopeConfigCard,
+                { backgroundColor: colors.surface, borderColor: colors.hairline },
+                elevation(1, colors),
+              ]}
+            >
               {/* Selector de Fecha Prominente */}
               <PressableScale
                 onPress={() => setShowDatePicker(true)}
@@ -897,36 +937,28 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             />
 
             {editingMessageId ? (
-              <PressableScale
+              <PrimaryButton
+                icon="checkmark-circle"
+                label={isTodaySelected ? 'Guardar Cambios de la Carta' : 'Guardar Cambios de Carta Programada'}
+                loading={isSubmitting}
                 onPress={() => void handleSubmit()}
-                disabled={isSubmitting}
-                style={[
-                  styles.submitButton,
-                  { backgroundColor: colors.primary },
-                  isSubmitting && { opacity: 0.7 },
-                ]}
-                scaleTo={0.97}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator size="small" color={colors.primaryOn} />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark-circle" size={17} color={colors.primaryOn} />
-                    <Text style={styles.submitButtonText}>
-                      {isTodaySelected ? 'Guardar Cambios de la Carta' : 'Guardar Cambios de Carta Programada'}
-                    </Text>
-                  </>
-                )}
-              </PressableScale>
+                style={{ marginTop: SPACE[2], marginBottom: SPACE[2] }}
+              />
             ) : isTodaySelected && hasSentToday ? (
-              <View style={[styles.alreadySentTodayCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View
+                style={[
+                  styles.alreadySentTodayCard,
+                  { backgroundColor: colors.surface, borderColor: colors.hairline },
+                  elevation(1, colors),
+                ]}
+              >
                 <View
                   style={[
                     styles.alreadySentTodayIcon,
-                    { backgroundColor: isDark ? 'rgba(42, 157, 143, 0.2)' : '#e6f4ea' },
+                    { backgroundColor: colors.isDark ? 'rgba(134, 169, 141, 0.16)' : '#EAF2EC' },
                   ]}
                 >
-                  <Ionicons name="checkmark-done-circle" size={22} color="#2a9d8f" />
+                  <Ionicons name="checkmark-done-circle" size={22} color={colors.success} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.alreadySentTodayTitle, { color: colors.text }]}>
@@ -936,40 +968,23 @@ export const WriteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                     Para editarla, entra a "Enviadas" y toca la tarjeta de hoy.
                   </Text>
                 </View>
-                <PressableScale
+                <PrimaryButton
+                  size="sm"
+                  label="Ver Enviadas"
                   onPress={() => setActiveTab('sent')}
-                  style={[styles.goToSentBtn, { backgroundColor: primaryColor }]}
-                  scaleTo={0.96}
-                >
-                  <Text style={[styles.goToSentBtnText, { color: colors.primaryOn }]}>Ver Enviadas</Text>
-                </PressableScale>
+                />
               </View>
             ) : (
-              <PressableScale
-                onPress={() => void handleSubmit()}
-                disabled={isSubmitting}
-                style={[
-                  styles.submitButton,
-                  { backgroundColor: themeColor || colors.primary },
-                  isSubmitting && { opacity: 0.7 },
-                ]}
-                scaleTo={0.97}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <>
-                    <Ionicons
-                      name={isTodaySelected ? 'paper-plane' : 'lock-closed'}
-                      size={17}
-                      color="#ffffff"
-                    />
-                    <Text style={[styles.submitButtonText, { color: '#ffffff' }]}>
-                      {isTodaySelected ? 'Enviar Carta para Hoy' : 'Sellar Carta con Candado'}
-                    </Text>
-                  </>
-                )}
-              </PressableScale>
+              <PrimaryButton
+                icon={isTodaySelected ? 'paper-plane' : 'lock-closed'}
+                label={isTodaySelected ? 'Enviar Carta para Hoy' : 'Sellar Carta con Candado'}
+                loading={isSubmitting}
+                onPress={() => {
+                  triggerSoftSuccess();
+                  void handleSubmit();
+                }}
+                style={{ marginTop: SPACE[2], marginBottom: SPACE[2] }}
+              />
             )}
           </ScrollView>
         ) : (
@@ -1642,10 +1657,10 @@ const makeStyles = (c: ThemePalette) =>
       marginBottom: 1,
     },
     title: {
-      fontSize: 18,
-      fontWeight: '800',
+      fontSize: 19,
       color: c.text,
-      fontFamily: SERIF_FONT,
+      fontFamily: FONT_FAMILY.display,
+      letterSpacing: -0.3,
     },
     subtitle: {
       fontSize: 11.5,
@@ -1743,13 +1758,8 @@ const makeStyles = (c: ThemePalette) =>
       backgroundColor: c.paper,
       borderRadius: 20,
       borderWidth: 1,
-      borderColor: c.border,
-      padding: 14,
-      shadowColor: c.shadow,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.08,
-      shadowRadius: 14,
-      elevation: 3,
+      borderColor: c.hairline,
+      padding: SPACE[4],
       minHeight: 200,
       justifyContent: 'space-between',
     },
@@ -1793,21 +1803,20 @@ const makeStyles = (c: ThemePalette) =>
       marginBottom: 6,
     },
     paperRecipient: {
-      fontSize: 14,
-      fontWeight: '700',
-      fontFamily: SERIF_FONT,
+      fontSize: 15,
+      fontFamily: FONT_FAMILY.displaySemi,
     },
     paperDateStamp: {
-      fontSize: 10.5,
-      fontWeight: '700',
+      fontSize: 11,
+      fontFamily: FONT_FAMILY.sansSemi,
       textTransform: 'capitalize',
     },
     paperTextInput: {
       flex: 1,
-      fontSize: 15,
+      fontSize: 15.5,
       lineHeight: 24,
       color: c.text,
-      fontFamily: SERIF_FONT,
+      fontFamily: FONT_FAMILY.displaySemi,
       textAlignVertical: 'top',
       paddingVertical: 6,
     },
@@ -2019,10 +2028,10 @@ const makeStyles = (c: ThemePalette) =>
     },
     sealingOverlay: {
       flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.65)',
+      backgroundColor: c.overlay,
       alignItems: 'center',
       justifyContent: 'center',
-      padding: 24,
+      padding: SPACE[6],
     },
     sealingCard: {
       width: '100%' as const,
@@ -2058,10 +2067,9 @@ const makeStyles = (c: ThemePalette) =>
       borderColor: 'rgba(255,255,255,0.4)',
     },
     sealingTitle: {
-      fontSize: 17,
-      fontWeight: '800',
+      fontSize: 19,
       textAlign: 'center',
-      fontFamily: SERIF_FONT,
+      fontFamily: FONT_FAMILY.display,
     },
     sealingSub: {
       fontSize: 12,
@@ -2119,10 +2127,9 @@ const makeStyles = (c: ThemePalette) =>
       letterSpacing: 0.8,
     },
     sealedSuccessTitle: {
-      fontSize: 18.5,
-      fontWeight: '800',
+      fontSize: 20,
       textAlign: 'center',
-      fontFamily: SERIF_FONT,
+      fontFamily: FONT_FAMILY.display,
       marginBottom: 8,
     },
     sealedSuccessMessage: {

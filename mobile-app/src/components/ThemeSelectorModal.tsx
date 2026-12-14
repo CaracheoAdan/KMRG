@@ -7,9 +7,12 @@ import {
   Modal,
   TouchableOpacity,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
+import { PrimaryButton } from './ui/Kit';
+import { IconButton } from './ui/IconButton';
 import {
   useTheme,
   THEME_COLOR_PRESETS,
@@ -19,12 +22,18 @@ import {
   ThemeCategoryId,
 } from '../contexts/ThemeContext';
 import { ThemeBackdrop } from './ThemeBackdrop';
-import { FONTS, buildPalette } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  TYPE_SCALE,
+  buildPalette,
+  elevation,
+} from '../theme/designSystem';
 
 type StudioTab = 'colores' | 'materiales' | 'texturas' | 'combos';
 
 const CATEGORY_CHIPS: Array<{ id: 'todos' | ThemeCategoryId; label: string }> = [
-  { id: 'todos', label: 'Todos (36)' },
+  { id: 'todos', label: `Todos (${THEME_COLOR_PRESETS.length})` },
   { id: 'romantico', label: 'Romántico' },
   { id: 'calido', label: 'Cálido' },
   { id: 'naturaleza', label: 'Naturaleza' },
@@ -73,10 +82,20 @@ export const ThemeSelectorModal: React.FC = () => {
       onRequestClose={closeThemeModal}
     >
       <View style={styles.overlay}>
-        <View style={[styles.card, { borderWidth: 1, borderColor: themeColors.border }]}>
+        <View
+          style={[
+            styles.card,
+            elevation(3, themeColors),
+            { borderWidth: StyleSheet.hairlineWidth, borderColor: themeColors.hairline },
+          ]}
+        >
           {/* Cabecera Editorial con Degradado */}
           <LinearGradient
-            colors={isDark ? ['#231a32', '#141020'] : [primaryColor, themeColors.primaryDark]}
+            colors={
+              isDark
+                ? [themeColors.surfaceElevated, themeColors.surfaceAlt]
+                : [primaryColor, themeColors.primaryDark]
+            }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.heroHeader}
@@ -89,15 +108,28 @@ export const ThemeSelectorModal: React.FC = () => {
                 <Text style={styles.heroEyebrow}>ESTUDIO VISUAL KMRG</Text>
                 <Text style={styles.title}>Temas, Materiales y Texturas</Text>
               </View>
-              <TouchableOpacity onPress={closeThemeModal} style={styles.closeBtn}>
-                <Ionicons name="close" size={18} color="#ffffff" />
-              </TouchableOpacity>
+              <IconButton
+                icon="close"
+                onPress={closeThemeModal}
+                variant="glass"
+                size={44}
+                iconSize={18}
+                iconColor="#ffffff"
+                accessibilityLabel="Cerrar selector de temas"
+                style={{
+                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  borderColor: 'rgba(255,255,255,0.28)',
+                }}
+              />
             </View>
 
             {/* Switch rápido Modo Claro / Modo Oscuro */}
             <TouchableOpacity
               onPress={toggleDark}
-              style={styles.darkModeTogglePill}
+              style={[
+                styles.darkModeTogglePill,
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+              ]}
               activeOpacity={0.85}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -117,16 +149,17 @@ export const ThemeSelectorModal: React.FC = () => {
             <View
               style={[
                 styles.livePreviewShell,
-                { borderColor: `${primaryColor}45` },
+                { borderColor: themeColors.hairline },
               ]}
             >
               <ThemeBackdrop />
               <View
                 style={[
                   styles.livePreviewCard,
+                  elevation(1, themeColors),
                   {
                     backgroundColor: themeColors.surface,
-                    borderColor: themeColors.border,
+                    borderColor: themeColors.hairline,
                   },
                 ]}
               >
@@ -140,18 +173,20 @@ export const ThemeSelectorModal: React.FC = () => {
                       {currentTheme.name}
                     </Text>
                     <Text style={styles.previewHint} numberOfLines={1}>
-                      {activeMaterialObj?.name || 'Clásico'} · {activeTextureObj?.name || 'Liso'}
+                      {activeMaterialObj?.name || 'Velada'} · {activeTextureObj?.name || 'Liso'}
                     </Text>
                   </View>
                 </View>
                 <View style={[styles.previewBadge, { backgroundColor: primaryColor }]}>
-                  <Text style={styles.previewBadgeText}>En vivo</Text>
+                  <Text style={[styles.previewBadgeText, { color: themeColors.primaryOn }]}>
+                    En vivo
+                  </Text>
                 </View>
               </View>
             </View>
 
             {/* Pestañas del Estudio: Colores · Materiales · Texturas · Combos */}
-            <View style={[styles.tabsRow, { backgroundColor: themeColors.surfaceAlt, borderColor: themeColors.border }]}>
+            <View style={[styles.tabsRow, { backgroundColor: themeColors.surfaceAlt, borderColor: themeColors.hairline }]}>
               {(
                 [
                   { id: 'colores', label: 'Colores' },
@@ -167,6 +202,7 @@ export const ThemeSelectorModal: React.FC = () => {
                     onPress={() => setActiveTab(tab.id)}
                     style={[
                       styles.tabPill,
+                      Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                       active && { backgroundColor: primaryColor },
                     ]}
                     activeOpacity={0.8}
@@ -174,7 +210,7 @@ export const ThemeSelectorModal: React.FC = () => {
                     <Text
                       style={[
                         styles.tabPillText,
-                        { color: active ? '#ffffff' : themeColors.textSecondary },
+                        { color: active ? themeColors.primaryOn : themeColors.textSecondary },
                       ]}
                       numberOfLines={1}
                     >
@@ -201,9 +237,10 @@ export const ThemeSelectorModal: React.FC = () => {
                       onPress={() => setSelectedCategory(cat.id)}
                       style={[
                         styles.catChip,
+                        Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                         {
-                          backgroundColor: active ? `${primaryColor}1c` : themeColors.surfaceAlt,
-                          borderColor: active ? primaryColor : themeColors.border,
+                          backgroundColor: active ? themeColors.accentSoft : themeColors.surfaceAlt,
+                          borderColor: active ? primaryColor : themeColors.hairline,
                         },
                       ]}
                       activeOpacity={0.8}
@@ -245,9 +282,10 @@ export const ThemeSelectorModal: React.FC = () => {
                         onPress={() => void setThemeById(preset.id)}
                         style={[
                           styles.colorItem,
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                           {
                             backgroundColor: samplePal.background,
-                            borderColor: isSelected ? preset.hex : samplePal.border,
+                            borderColor: isSelected ? preset.hex : samplePal.hairline,
                           },
                         ]}
                         activeOpacity={0.8}
@@ -264,7 +302,7 @@ export const ThemeSelectorModal: React.FC = () => {
                             style={[
                               styles.colorName,
                               { color: isSelected ? preset.hex : samplePal.text },
-                              isSelected && { fontWeight: '800' },
+                              isSelected && { fontFamily: FONT_FAMILY.sansBold },
                             ]}
                             numberOfLines={1}
                           >
@@ -298,9 +336,10 @@ export const ThemeSelectorModal: React.FC = () => {
                         onPress={() => void setMaterialById(mat.id)}
                         style={[
                           styles.materialCard,
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                           {
                             backgroundColor: samplePal.background,
-                            borderColor: isSelected ? primaryColor : samplePal.border,
+                            borderColor: isSelected ? primaryColor : samplePal.hairline,
                             overflow: 'hidden',
                             position: 'relative',
                           },
@@ -366,8 +405,9 @@ export const ThemeSelectorModal: React.FC = () => {
                         onPress={() => void setTextureById(tex.id)}
                         style={[
                           styles.textureCard,
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                           {
-                            borderColor: isSelected ? primaryColor : themeColors.border,
+                            borderColor: isSelected ? primaryColor : themeColors.hairline,
                           },
                         ]}
                         activeOpacity={0.8}
@@ -441,8 +481,9 @@ export const ThemeSelectorModal: React.FC = () => {
                         onPress={() => void applyThemeCombo(combo)}
                         style={[
                           styles.comboCard,
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
                           {
-                            borderColor: isExactMatch ? colorObj.hex : comboPal.border,
+                            borderColor: isExactMatch ? colorObj.hex : comboPal.hairline,
                           },
                         ]}
                         activeOpacity={0.85}
@@ -496,17 +537,11 @@ export const ThemeSelectorModal: React.FC = () => {
             </ScrollView>
 
             {/* Botón aplicar con degradado */}
-            <TouchableOpacity onPress={closeThemeModal} activeOpacity={0.88}>
-              <LinearGradient
-                colors={[primaryColor, themeColors.primaryDark]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.doneBtn}
-              >
-                <Ionicons name="checkmark-circle-outline" size={18} color="#ffffff" />
-                <Text style={styles.doneBtnText}>Aplicar Diseño</Text>
-              </LinearGradient>
-            </TouchableOpacity>
+            <PrimaryButton
+              label="Aplicar Diseño"
+              icon="checkmark-circle-outline"
+              onPress={closeThemeModal}
+            />
           </View>
         </View>
       </View>
@@ -518,23 +553,18 @@ const makeStyles = (c: ThemePalette) =>
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(15, 23, 42, 0.58)',
+      backgroundColor: c.overlay,
       justifyContent: 'center',
       alignItems: 'center',
       padding: 16,
     },
     card: {
       width: '100%',
-      maxWidth: 400,
+      maxWidth: 420,
       maxHeight: '88%',
       backgroundColor: c.surface,
-      borderRadius: 26,
+      borderRadius: RADII.xl,
       overflow: 'hidden',
-      shadowColor: c.shadow,
-      shadowOffset: { width: 0, height: 10 },
-      shadowOpacity: 0.24,
-      shadowRadius: 20,
-      elevation: 10,
     },
     heroHeader: {
       paddingHorizontal: 16,
@@ -558,17 +588,16 @@ const makeStyles = (c: ThemePalette) =>
       alignItems: 'center',
     },
     heroEyebrow: {
-      fontSize: 9,
-      fontWeight: '800',
+      fontSize: 9.5,
+      fontFamily: FONT_FAMILY.sansBold,
       letterSpacing: 1.1,
       color: 'rgba(255,255,255,0.82)',
       marginBottom: 1,
     },
     title: {
-      fontSize: 17,
-      fontWeight: '800',
+      ...TYPE_SCALE.subtitle,
       color: '#ffffff',
-      fontFamily: FONTS.serif,
+      fontFamily: FONT_FAMILY.display,
     },
     closeBtn: {
       width: 30,
@@ -638,47 +667,45 @@ const makeStyles = (c: ThemePalette) =>
       borderRadius: 12,
     },
     previewName: {
-      fontSize: 13,
-      fontWeight: '800',
-      fontFamily: FONTS.sans,
+      fontSize: 13.5,
+      fontFamily: FONT_FAMILY.sansBold,
     },
     previewHint: {
       fontSize: 10.5,
       color: c.textMuted,
-      fontWeight: '600',
+      fontFamily: FONT_FAMILY.sansMedium,
       marginTop: 1,
     },
     previewBadge: {
       paddingHorizontal: 9,
       paddingVertical: 4,
-      borderRadius: 99,
+      borderRadius: RADII.pill,
     },
     previewBadgeText: {
-      color: '#ffffff',
       fontSize: 10,
-      fontWeight: '800',
+      fontFamily: FONT_FAMILY.sansBold,
     },
     tabsRow: {
       flexDirection: 'row',
-      borderRadius: 13,
-      borderWidth: 1,
+      borderRadius: RADII.sm,
+      borderWidth: StyleSheet.hairlineWidth,
       padding: 3,
       gap: 3,
       marginBottom: 10,
     },
     tabPill: {
       flex: 1,
-      paddingVertical: 7,
-      borderRadius: 10,
+      paddingVertical: 8,
+      borderRadius: RADII.xs,
       alignItems: 'center',
       justifyContent: 'center',
     },
     tabPillText: {
-      fontSize: 11,
-      fontWeight: '800',
+      fontSize: 11.5,
+      fontFamily: FONT_FAMILY.sansBold,
     },
     catScroll: {
-      maxHeight: 34,
+      maxHeight: 36,
       marginBottom: 8,
     },
     catScrollContent: {
@@ -686,14 +713,14 @@ const makeStyles = (c: ThemePalette) =>
       paddingRight: 6,
     },
     catChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 99,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+      borderRadius: RADII.pill,
       borderWidth: 1,
     },
     catChipText: {
       fontSize: 11,
-      fontWeight: '700',
+      fontFamily: FONT_FAMILY.sansSemi,
     },
     scrollList: {
       maxHeight: 270,
@@ -731,18 +758,18 @@ const makeStyles = (c: ThemePalette) =>
     },
     colorName: {
       fontSize: 12,
-      fontWeight: '600',
+      fontFamily: FONT_FAMILY.sansMedium,
     },
     materialCard: {
       width: '48.5%',
-      borderRadius: 14,
+      borderRadius: RADII.sm,
       borderWidth: 1.5,
       padding: 9,
       gap: 5,
     },
     materialSampleBar: {
       height: 30,
-      borderRadius: 9,
+      borderRadius: RADII.xs,
       borderWidth: 1.2,
       paddingHorizontal: 8,
       flexDirection: 'row',
@@ -758,15 +785,15 @@ const makeStyles = (c: ThemePalette) =>
     },
     materialTitle: {
       fontSize: 12,
-      fontWeight: '800',
+      fontFamily: FONT_FAMILY.sansBold,
     },
     materialDesc: {
       fontSize: 10,
-      fontWeight: '500',
+      fontFamily: FONT_FAMILY.sans,
     },
     textureCard: {
       width: '48.5%',
-      borderRadius: 14,
+      borderRadius: RADII.sm,
       borderWidth: 1.5,
       overflow: 'hidden',
     },
@@ -811,34 +838,21 @@ const makeStyles = (c: ThemePalette) =>
       borderWidth: 1,
     },
     comboTitle: {
-      fontSize: 13,
-      fontWeight: '800',
+      fontSize: 13.5,
+      fontFamily: FONT_FAMILY.sansBold,
     },
     comboSub: {
       fontSize: 10.5,
-      fontWeight: '600',
+      fontFamily: FONT_FAMILY.sansMedium,
       marginTop: 1,
     },
     comboPill: {
       paddingHorizontal: 10,
       paddingVertical: 5,
-      borderRadius: 99,
+      borderRadius: RADII.pill,
     },
     comboPillText: {
       fontSize: 11,
-      fontWeight: '800',
-    },
-    doneBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      paddingVertical: 13,
-      borderRadius: 14,
-    },
-    doneBtnText: {
-      color: '#ffffff',
-      fontSize: 14,
-      fontWeight: '800',
+      fontFamily: FONT_FAMILY.sansBold,
     },
   });

@@ -1,5 +1,12 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import type { ThemePalette } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../theme/designSystem';
 import {
   StyleSheet,
   Text,
@@ -24,7 +31,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
-import { PressableScale, EmptyState, AvatarCircle, SkeletonBlock } from '../components/ui/Kit';
+import { FadeSection, PressableScale, EmptyState, AvatarCircle, SkeletonBlock } from '../components/ui/Kit';
+import { Chip } from '../components/ui/Chip';
+import { triggerSelection, triggerSoftSuccess } from '../utils/haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { PhotoCalendar } from '../components/PhotoCalendar';
 import { DatePickerModal } from '../components/DatePickerModal';
@@ -67,11 +76,7 @@ import {
 } from '../services/CoupleSyncService';
 import { TimeCapsuleItem } from '../types';
 
-const SERIF_FONT = Platform.select({
-  ios: 'Georgia',
-  android: 'serif',
-  default: 'Georgia, serif',
-});
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 const { width } = Dimensions.get('window');
 const GRID_IMAGE_SIZE = (width - 36 - 16) / 3; // 3 columnas para estilo Google Fotos
@@ -101,23 +106,25 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
     const isSealed = toLocalDateString(item.scheduled_date) > toLocalDateString(new Date());
 
     return (
-      <View style={styles.timelineRow}>
+      <FadeSection index={Math.min(0, 6)} style={styles.timelineRow}>
         <View style={styles.timelineTrack}>
-          <View style={[styles.timelineNode, { borderColor: primaryColor }]}>
+          <View style={[styles.timelineNode, { borderColor: 'transparent', backgroundColor: colors.accentSoft }]}>
             <View style={[styles.timelineNodeInner, { backgroundColor: primaryColor }]} />
           </View>
-          {!isLast && <View style={[styles.timelineLine, { backgroundColor: colors.border }]} />}
+          {!isLast && <View style={[styles.timelineLine, { backgroundColor: colors.hairline }]} />}
         </View>
 
-        <TouchableOpacity
-          activeOpacity={0.82}
+        <PressableScale
           onPress={() => {
             if (isSealed) {
               onSelectSealed(item);
               return;
             }
+            triggerSoftSuccess();
             onSelectOpen(item);
           }}
+          haptic={isSealed}
+          scaleTo={0.98}
           style={styles.memoryCardWrapper}
           accessibilityLabel={`Leer carta del ${formattedDate}`}
         >
@@ -125,7 +132,9 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
             <Text
               style={[
                 styles.dateBadge,
-                { color: primaryColor, backgroundColor: `${primaryColor}15` },
+                TYPE_SCALE.overline,
+                TYPE_SCALE.numeric,
+                { color: primaryColor, backgroundColor: colors.accentSoft },
               ]}
             >
               {formattedDate}
@@ -143,20 +152,21 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
               styles.memoryCard,
               {
                 backgroundColor: isSealed ? colors.surface : colors.paper,
-                borderColor: isSealed ? `${item.theme_color || primaryColor}45` : colors.border,
+                borderColor: isSealed ? `${item.theme_color || primaryColor}40` : colors.hairline,
                 borderWidth: 1,
                 borderLeftColor: item.theme_color || primaryColor,
-                borderLeftWidth: 4,
+                borderLeftWidth: 3.5,
               },
+              elevation(1, colors),
             ]}
           >
             {isSealed ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 }}>
                 <View
                   style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 17,
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
                     backgroundColor: `${item.theme_color || primaryColor}18`,
                     borderWidth: 1,
                     borderColor: `${item.theme_color || primaryColor}38`,
@@ -167,13 +177,13 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
                   <Ionicons name="lock-closed" size={15} color={item.theme_color || primaryColor} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: item.theme_color || primaryColor, letterSpacing: 0.4 }}>
+                  <Text style={[TYPE_SCALE.overline, { color: item.theme_color || primaryColor }]}>
                     SOBRE SELLADO
                   </Text>
                   <Text
                     style={[
                       styles.memoryContent,
-                      { color: colors.textSecondary, fontWeight: '600', fontStyle: 'italic', marginTop: 1 },
+                      { color: colors.textSecondary, fontFamily: FONT_FAMILY.serifItalic, marginTop: 1 },
                     ]}
                   >
                     Se abre el {formattedDate}
@@ -195,9 +205,9 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
                 {(parsed.photoUrl || extra?.reaction || extra?.replyText) && (
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                     {parsed.photoUrl && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: `${primaryColor}15`, paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 999 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.accentSoft, paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 999 }}>
                         <Ionicons name="image" size={11} color={primaryColor} />
-                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: primaryColor }}>Con foto</Text>
+                        <Text style={{ fontSize: 10.5, fontFamily: FONT_FAMILY.sansSemi, color: primaryColor }}>Con foto</Text>
                       </View>
                     )}
                     {extra?.reaction && (
@@ -206,7 +216,7 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
                           flexDirection: 'row',
                           alignItems: 'center',
                           gap: 4,
-                          backgroundColor: isDark ? 'rgba(219, 39, 119, 0.16)' : '#fdf2f8',
+                          backgroundColor: colors.accentSoft,
                           paddingHorizontal: 7,
                           paddingVertical: 2.5,
                           borderRadius: 999,
@@ -216,7 +226,7 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
                       </View>
                     )}
                     {extra?.replyText ? (
-                      <Text style={{ fontSize: 11, fontStyle: 'italic', color: colors.textSecondary, flex: 1 }} numberOfLines={1}>
+                      <Text style={{ fontSize: 11, fontFamily: FONT_FAMILY.serifItalic, color: colors.textSecondary, flex: 1 }} numberOfLines={1}>
                         💬 “{extra.replyText}”
                       </Text>
                     ) : null}
@@ -231,8 +241,8 @@ const TimelineLetterItem = React.memo<TimelineLetterItemProps>(
               </>
             )}
           </View>
-        </TouchableOpacity>
-      </View>
+        </PressableScale>
+      </FadeSection>
     );
   }
 );
@@ -300,7 +310,7 @@ export const MemoriesScreen: React.FC = () => {
         toValue: 1,
         tension: 50,
         friction: 8,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'web',
       }).start();
     }
   }, [selectedLetter, letterAnim]);
@@ -829,13 +839,21 @@ export const MemoriesScreen: React.FC = () => {
     if (sortedAlbumMilestones.length === 0) {
       return (
         <View style={styles.emptyAlbumBox}>
-          <View style={[styles.emptyIconCircle, { backgroundColor: `${primaryColor}18` }]}>
-            <Ionicons name="images-outline" size={40} color={primaryColor} />
-          </View>
-          <Text style={styles.emptyTitle}>Tu Álbum de Recuerdos</Text>
-          <Text style={styles.emptySubtitle}>
-            Aún no hay fotos guardadas. Toca el botón "+" para agregar vuestro primer momento especial juntos.
-          </Text>
+          <EmptyState
+            icon="images-outline"
+            title="Tu Álbum de Recuerdos"
+            message="Aún no hay fotos guardadas. Guarda su primer momento especial juntos para empezar la colección."
+            action={{
+              label: 'Agregar primer recuerdo',
+              onPress: () => {
+                setEditingMilestone(null);
+                setNewTitle('');
+                setNewDate(toLocalDateString(new Date()));
+                setSelectedImageUri(null);
+                setIsModalOpen(true);
+              },
+            }}
+          />
         </View>
       );
     }
@@ -1448,7 +1466,7 @@ export const MemoriesScreen: React.FC = () => {
         <LinearGradient
           colors={
             isDark
-              ? ['#231a32', '#141020']
+              ? [colors.surfaceElevated, colors.surface]
               : [colors.primary, colors.primaryDark]
           }
           start={{ x: 0, y: 0 }}
@@ -1456,17 +1474,30 @@ export const MemoriesScreen: React.FC = () => {
           style={[
             styles.storyHeroCard,
             {
-              borderColor: isDark ? `${colors.primary}45` : colors.primary,
-              borderRadius: 22,
+              borderColor: isDark ? colors.hairline : colors.primary,
+              borderRadius: RADII.lg,
             },
+            elevation(2, colors),
           ]}
         >
           <View style={styles.headerRow}>
             <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={[styles.storyEyebrow, { color: 'rgba(255,255,255,0.84)' }]}>
-                NUESTRA HISTORIA • {daysTogether} DÍAS • {sortedAlbumMilestones.length} FOTOS • {memories.length} CARTAS
+              <Text
+                style={[
+                  styles.storyEyebrow,
+                  TYPE_SCALE.numeric,
+                  { color: isDark ? colors.primary : 'rgba(255,255,255,0.85)' },
+                ]}
+              >
+                NUESTRA HISTORIA · {daysTogether} DÍAS · {sortedAlbumMilestones.length} FOTOS · {memories.length} CARTAS
               </Text>
-              <Text style={[styles.screenTitle, { color: '#ffffff' }]} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.screenTitle,
+                  { color: isDark ? colors.text : '#ffffff', fontFamily: FONT_FAMILY.display },
+                ]}
+                numberOfLines={1}
+              >
                 Cada Recuerdo Juntos
               </Text>
             </View>
@@ -1479,12 +1510,23 @@ export const MemoriesScreen: React.FC = () => {
                 setSelectedImageUri(null);
                 setIsModalOpen(true);
               }}
-              style={[styles.heroAddMemoryBtn, { backgroundColor: '#ffffff' }]}
-              scaleTo={0.94}
+              haptic
+              style={[
+                styles.heroAddMemoryBtn,
+                { backgroundColor: isDark ? colors.primary : '#ffffff' },
+              ]}
+              scaleTo={0.95}
               accessibilityLabel="Agregar recuerdo"
             >
-              <Ionicons name="add" size={17} color={colors.primary} />
-              <Text style={[styles.heroAddMemoryText, { color: colors.primary }]}>Recuerdo</Text>
+              <Ionicons name="add" size={17} color={isDark ? colors.primaryOn : colors.primary} />
+              <Text
+                style={[
+                  styles.heroAddMemoryText,
+                  { color: isDark ? colors.primaryOn : colors.primary },
+                ]}
+              >
+                Recuerdo
+              </Text>
             </PressableScale>
           </View>
 
@@ -1492,40 +1534,61 @@ export const MemoriesScreen: React.FC = () => {
             <PressableScale
               onPress={() => void handleExportPrintableBookPdf()}
               disabled={isExportingBookPdf}
-              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
+              haptic
+              style={[
+                styles.storyToolPill,
+                {
+                  backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)',
+                  borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.28)',
+                },
+              ]}
               scaleTo={0.95}
               accessibilityLabel="Exportar Nuestro Libro en PDF"
             >
               {isExportingBookPdf ? (
-                <ActivityIndicator size="small" color="#ffffff" />
+                <ActivityIndicator size="small" color={isDark ? colors.text : '#ffffff'} />
               ) : (
-                <Ionicons name="book-outline" size={16} color="#ffffff" />
+                <Ionicons name="book-outline" size={16} color={isDark ? colors.text : '#ffffff'} />
               )}
-              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
+              <Text style={[styles.storyToolText, { color: isDark ? colors.text : '#ffffff' }]} numberOfLines={1}>
                 Libro PDF
               </Text>
             </PressableScale>
 
             <PressableScale
               onPress={() => setIsLoveBookOpen(true)}
-              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
+              haptic
+              style={[
+                styles.storyToolPill,
+                {
+                  backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)',
+                  borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.28)',
+                },
+              ]}
               scaleTo={0.95}
               accessibilityLabel="Collage de Nuestro Amor"
             >
-              <Ionicons name="images" size={16} color="#fde047" />
-              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
+              <Ionicons name="images" size={16} color={isDark ? colors.warning : '#fde047'} />
+              <Text style={[styles.storyToolText, { color: isDark ? colors.text : '#ffffff' }]} numberOfLines={1}>
                 Collage
               </Text>
             </PressableScale>
 
             <PressableScale
               onPress={() => setIsTimeCapsuleOpen(true)}
-              style={[styles.storyToolPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.32)' }]}
+              haptic
+              style={[
+                styles.storyToolPill,
+                {
+                  backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)',
+                  borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.28)',
+                },
+              ]}
               scaleTo={0.95}
               accessibilityLabel="Cápsulas del Tiempo"
             >
-              <Ionicons name="hourglass" size={16} color="#ffffff" />
-              <Text style={[styles.storyToolText, { color: '#ffffff' }]} numberOfLines={1}>
+              <Ionicons name="hourglass" size={16} color={isDark ? colors.primary : '#ffffff'} />
+              <Text style={[styles.storyToolText, { color: isDark ? colors.text : '#ffffff' }]} numberOfLines={1}>
                 Cápsulas
               </Text>
             </PressableScale>
@@ -1534,7 +1597,13 @@ export const MemoriesScreen: React.FC = () => {
       </View>
 
       {/* Selector Editorial de Modos de Vista: Álbum | Mapa | Calendario | Cartas */}
-      <View style={[styles.viewToggleContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.viewToggleContainer,
+          { backgroundColor: colors.surface, borderColor: colors.hairline },
+          elevation(1, colors),
+        ]}
+      >
         {[
           { id: 'album', label: 'Álbum', icon: 'images-outline', activeIcon: 'images' },
           { id: 'map', label: 'Mapa', icon: 'map', activeIcon: 'map' },
@@ -1545,7 +1614,10 @@ export const MemoriesScreen: React.FC = () => {
           return (
             <PressableScale
               key={item.id}
-              onPress={() => setViewMode(item.id as ViewMode)}
+              onPress={() => {
+                triggerSelection();
+                setViewMode(item.id as ViewMode);
+              }}
               style={[
                 styles.viewToggleBtn,
                 { flex: 1 },
@@ -1564,8 +1636,8 @@ export const MemoriesScreen: React.FC = () => {
                 style={[
                   styles.viewToggleText,
                   active
-                    ? { color: colors.primaryOn, fontWeight: '800' }
-                    : { color: colors.textSecondary },
+                    ? { color: colors.primaryOn, fontFamily: FONT_FAMILY.sansSemi }
+                    : { color: colors.textSecondary, fontFamily: FONT_FAMILY.sansMedium },
                 ]}
                 numberOfLines={1}
               >
@@ -1945,43 +2017,44 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontWeight: '700',
   },
   screenTitle: {
-    fontSize: 16.5,
-    fontWeight: '800',
+    fontSize: 19,
+    lineHeight: 24,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
   },
   viewToggleContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: c.surface,
-    borderRadius: 15,
-    padding: 3,
-    marginHorizontal: 16,
-    marginVertical: 5,
+    borderRadius: RADII.md,
+    padding: 4,
+    marginHorizontal: SPACE[4],
+    marginVertical: 6,
     borderWidth: 1,
-    borderColor: c.border,
+    borderColor: c.hairline,
     gap: 4,
   },
   viewToggleBtn: {
     flex: 1,
-    minHeight: 35,
+    minHeight: 38,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
     paddingVertical: 6,
     paddingHorizontal: 4,
-    borderRadius: 11,
+    borderRadius: RADII.sm,
     borderWidth: 1,
   },
   viewToggleText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12,
+    fontFamily: FONT_FAMILY.sansSemi,
     color: c.textSecondary,
   },
   fixedViewport: {
     flex: 1,
-    paddingHorizontal: 16,
+    paddingHorizontal: SPACE[4],
     paddingBottom: 6,
   },
   listContent: {
@@ -2096,13 +2169,12 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 2,
   },
   albumMonthTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 15,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   albumMonthCount: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   zoomControlsBar: {
     flexDirection: 'row',
@@ -2403,14 +2475,13 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     gap: 8,
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   timelineScrollContent: {
     paddingBottom: 60,
-    gap: 12,
+    gap: SPACE[3],
   },
   readMoreRow: {
     flexDirection: 'row',
@@ -2419,56 +2490,56 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginTop: 6,
   },
   readMoreText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 11.5,
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   timelineRow: {
     flexDirection: 'row',
   },
   timelineTrack: {
-    width: 22,
+    width: 24,
     alignItems: 'center',
   },
   timelineNode: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    borderWidth: 2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: c.surface,
+    backgroundColor: c.accentSoft,
     zIndex: 1,
   },
   timelineNodeInner: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
   timelineLine: {
-    width: 2,
+    width: 1.5,
     flex: 1,
-    backgroundColor: c.border,
+    backgroundColor: c.hairline,
     marginTop: 2,
     marginBottom: -2,
   },
   memoryCardWrapper: {
     flex: 1,
-    marginLeft: 8,
+    marginLeft: SPACE[2],
     marginBottom: 4,
   },
   memoryHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: 5,
   },
   dateBadge: {
     fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: RADII.xs,
     textTransform: 'capitalize',
+    overflow: 'hidden',
   },
   readBadge: {
     flexDirection: 'row',
@@ -2476,25 +2547,21 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     gap: 3,
   },
   readCheck: {
-    fontSize: 10,
+    fontSize: 10.5,
+    fontFamily: FONT_FAMILY.sansMedium,
     color: c.textMuted,
   },
   memoryCard: {
     backgroundColor: c.surface,
-    borderRadius: 14,
-    padding: 11,
-    borderLeftWidth: 4,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
+    borderRadius: RADII.md,
+    padding: SPACE[3],
+    borderLeftWidth: 3.5,
   },
   memoryContent: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 20,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   emptyContainer: {
     flex: 1,
@@ -2527,22 +2594,17 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   // Modal de Detalle de Tarjeta
   detailModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: SPACE[5],
   },
   detailCard: {
     width: width - 40,
     maxWidth: 380,
     backgroundColor: c.surface,
-    borderRadius: 24,
+    borderRadius: RADII.lg,
     overflow: 'hidden',
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 8,
   },
   detailImageWrapper: {
     width: '100%',
@@ -2616,20 +2678,19 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     textTransform: 'capitalize',
   },
   detailTitle: {
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: 21,
     color: c.text,
-    fontFamily: SERIF_FONT,
-    lineHeight: 26,
-    marginBottom: 20,
+    fontFamily: FONT_FAMILY.display,
+    lineHeight: 27,
+    marginBottom: SPACE[5],
   },
   detailActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 16,
+    paddingTop: SPACE[4],
     borderTopWidth: 1,
-    borderTopColor: c.border,
+    borderTopColor: c.hairline,
     gap: 10,
   },
   deleteMilestoneBtn: {

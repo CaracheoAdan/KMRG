@@ -1,14 +1,15 @@
 import React from 'react';
 import { Image, StyleProp, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { Ionicons } from './ui/Icon';
-import { FadeSection, PressableScale } from './ui/Kit';
+import { FadeSection, PressableScale, SectionHeader } from './ui/Kit';
+import { Badge } from './ui/Chip';
 import {
   MoodMascot,
   PRESET_FEELINGS,
   resolveFeelingType,
   getFeelingLabel,
 } from './MoodMascot';
-import type { ThemePalette } from '../theme/designSystem';
+import { FONT_FAMILY, elevation, type ThemePalette } from '../theme/designSystem';
 import { HomeState, UserProfile } from '../types';
 
 export const getAuraColor = (feelingType: string, defaultColor: string): string => {
@@ -84,30 +85,26 @@ export const TodayMoodsSection: React.FC<TodayMoodsSectionProps> = React.memo(
   }) => {
     return (
       <FadeSection index={2} style={styles.sectionMoodBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-            <Text style={styles.dsSectionTitle} maxFontSizeMultiplier={1.2}>
-              Nuestro estado hoy
-            </Text>
-            <View
-              style={[
-                styles.harmonyBadge,
-                { backgroundColor: `${colors.primary}15`, borderColor: `${colors.primary}30` },
-              ]}
-            >
-              <Ionicons name={emotionalHarmony.icon} size={10} color={colors.primary} />
-              <Text style={[styles.harmonyBadgeText, { color: colors.primary }]} numberOfLines={1}>
-                {emotionalHarmony.badge}
-              </Text>
+        <SectionHeader
+          eyebrow="Sintonía"
+          title="Nuestro estado hoy"
+          rightSlot={
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Badge
+                tone="accent"
+                icon={emotionalHarmony.icon}
+                label={emotionalHarmony.badge}
+                numeric={false}
+              />
+              <PressableScale onPress={onEditMyMood} style={styles.dsLinkBtn} hitSlop={8}>
+                <Ionicons name="create-outline" size={14} color={colors.primary} />
+                <Text style={[styles.dsLinkText, { color: colors.primary }]} maxFontSizeMultiplier={1.2}>
+                  Editar
+                </Text>
+              </PressableScale>
             </View>
-          </View>
-          <PressableScale onPress={onEditMyMood} style={styles.dsLinkBtn} scaleTo={0.94}>
-            <Ionicons name="create-outline" size={13} color={colors.primary} />
-            <Text style={[styles.dsLinkText, { color: colors.primary }]} maxFontSizeMultiplier={1.2}>
-              Editar
-            </Text>
-          </PressableScale>
-        </View>
+          }
+        />
 
         <View style={styles.moodCardsRow}>
           {(['Karla', 'Javier'] as const).map((person) => {
@@ -128,8 +125,9 @@ export const TodayMoodsSection: React.FC<TodayMoodsSectionProps> = React.memo(
                 style={[
                   styles.dsCard,
                   styles.moodCard,
-                  { flex: 1 },
-                  isMe && { borderWidth: 1.5, borderColor: `${colors.primary}45` },
+                  { flex: 1, borderColor: isMe ? `${colors.primary}45` : colors.hairline },
+                  elevation(1, colors),
+                  isMe && { borderWidth: 1.5 },
                 ]}
               >
                 <View style={styles.moodCardHeader}>
@@ -151,7 +149,7 @@ export const TodayMoodsSection: React.FC<TodayMoodsSectionProps> = React.memo(
                           },
                         ]}
                       >
-                        <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#ffffff' }}>
+                        <Text style={{ fontSize: 9.5, fontFamily: FONT_FAMILY.sansBold, color: '#ffffff' }}>
                           {person[0]}
                         </Text>
                       </View>
@@ -215,7 +213,7 @@ export const TodayMoodsSection: React.FC<TodayMoodsSectionProps> = React.memo(
                 <View
                   style={[
                     styles.thoughtQuoteBox,
-                    { backgroundColor: `${colors.surfaceAlt}90`, borderColor: colors.border },
+                    { backgroundColor: colors.surfaceAlt, borderColor: colors.hairline },
                   ]}
                 >
                   <Text

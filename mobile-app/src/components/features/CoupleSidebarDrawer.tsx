@@ -10,11 +10,14 @@ import {
   Dimensions,
   PanResponder,
   Pressable,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import { AvatarCircle } from '../ui/Kit';
+import { IconButton } from '../ui/IconButton';
+import { Badge } from '../ui/Chip';
 import { useTheme } from '../../contexts/ThemeContext';
 import { ThemeBackdrop } from '../ThemeBackdrop';
 import { useProfile } from '../../contexts/ProfileContext';
@@ -24,7 +27,12 @@ import { getCachedDoodles } from '../../services/feature/napkinDoodleService';
 import { fetchDailyAnswers } from '../../services/feature/dailyQuestionService';
 import { getCachedCoupons } from '../../services/feature/couponsService';
 import { CoupleEvent, getCachedEvents, splitAndSortEvents } from '../../services/feature/eventsService';
-import { FONTS } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  TYPE_SCALE,
+  elevation,
+} from '../../theme/designSystem';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(SCREEN_WIDTH * 0.85, 350);
@@ -235,10 +243,11 @@ export const CoupleSidebarDrawer: React.FC = () => {
   }, [isSidebarOpen, partnerRole, currentProfile]);
 
   useEffect(() => {
+    const useNative = Platform.OS !== 'web';
     if (isSidebarOpen) {
       Animated.spring(animSlide, {
         toValue: 1,
-        useNativeDriver: true,
+        useNativeDriver: useNative,
         bounciness: 2,
         speed: 14,
       }).start();
@@ -246,7 +255,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
       Animated.timing(animSlide, {
         toValue: 0,
         duration: 200,
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }).start();
     }
   }, [isSidebarOpen, animSlide]);
@@ -255,7 +264,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
     Animated.timing(animSlide, {
       toValue: 0,
       duration: 180,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start(() => {
       closeSidebar();
     });
@@ -282,7 +291,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
     Animated.timing(animSlide, {
       toValue: 0,
       duration: 160,
-      useNativeDriver: true,
+      useNativeDriver: Platform.OS !== 'web',
     }).start(() => {
       openFeature(key);
     });
@@ -324,9 +333,11 @@ export const CoupleSidebarDrawer: React.FC = () => {
           {...drawerPanResponder.panHandlers}
           style={[
             styles.drawerContainer,
+            elevation(3, colors),
             {
               width: DRAWER_WIDTH,
               backgroundColor: colors.background,
+              borderColor: colors.hairline,
               transform: [{ translateX }],
               paddingBottom: insets.bottom,
               overflow: 'hidden',
@@ -367,14 +378,19 @@ export const CoupleSidebarDrawer: React.FC = () => {
                 </View>
               </View>
 
-              <TouchableOpacity
+              <IconButton
+                icon="close"
                 onPress={handleClose}
-                style={[styles.closeBtn, { backgroundColor: 'rgba(255,255,255,0.22)' }]}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                variant="glass"
+                size={44}
+                iconSize={18}
+                iconColor={colors.primaryOn}
                 accessibilityLabel="Cerrar barra lateral"
-              >
-                <Ionicons name="close" size={18} color={colors.primaryOn} />
-              </TouchableOpacity>
+                style={{
+                  backgroundColor: 'rgba(255,255,255,0.22)',
+                  borderColor: 'rgba(255,255,255,0.28)',
+                }}
+              />
             </View>
 
             <View style={styles.headerTitles}>
@@ -410,7 +426,13 @@ export const CoupleSidebarDrawer: React.FC = () => {
                   {cat.title}
                 </Text>
 
-                <View style={[styles.categoryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View
+                  style={[
+                    styles.categoryCard,
+                    elevation(1, colors),
+                    { backgroundColor: colors.surface, borderColor: colors.hairline },
+                  ]}
+                >
                   {cat.items.map((item, iIdx) => {
                     const isLast = iIdx === cat.items.length - 1;
 
@@ -455,7 +477,10 @@ export const CoupleSidebarDrawer: React.FC = () => {
                     return (
                       <React.Fragment key={item.key}>
                         <TouchableOpacity
-                          style={styles.itemRow}
+                          style={[
+                            styles.itemRow,
+                            Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : null,
+                          ]}
                           onPress={() => handleSelectFeature(item.key)}
                           activeOpacity={0.7}
                         >
@@ -483,14 +508,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
                                   <Text style={styles.itemBadgeText}>{dynamicBadge.text}</Text>
                                 </View>
                               ) : item.badge ? (
-                                <View
-                                  style={[
-                                    styles.itemBadge,
-                                    { backgroundColor: primaryColor },
-                                  ]}
-                                >
-                                  <Text style={styles.itemBadgeText}>{item.badge}</Text>
-                                </View>
+                                <Badge label={item.badge} tone="accent" />
                               ) : null}
                             </View>
                             <Text
@@ -512,7 +530,7 @@ export const CoupleSidebarDrawer: React.FC = () => {
                           <View
                             style={[
                               styles.itemDivider,
-                              { backgroundColor: colors.border },
+                              { backgroundColor: colors.hairline },
                             ]}
                           />
                         )}
@@ -551,14 +569,10 @@ const styles = StyleSheet.create({
   },
   drawerContainer: {
     height: '100%',
-    borderTopRightRadius: 28,
-    borderBottomRightRadius: 28,
+    borderTopRightRadius: RADII.xl,
+    borderBottomRightRadius: RADII.xl,
+    borderRightWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 6, height: 0 },
-    shadowOpacity: 0.24,
-    shadowRadius: 22,
-    elevation: 20,
   },
   headerSection: {
     paddingHorizontal: 18,
@@ -595,7 +609,8 @@ const styles = StyleSheet.create({
   },
   drawerStatChipText: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
+    fontVariant: ['tabular-nums'],
   },
   heartMiniBadge: {
     position: 'absolute',
@@ -618,13 +633,12 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   mainDrawerTitle: {
-    fontSize: 21,
-    fontWeight: '800',
-    fontFamily: FONTS.serif,
+    ...TYPE_SCALE.title,
+    fontFamily: FONT_FAMILY.display,
   },
   headerSubtitle: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   drawerScroll: {
     flex: 1,
@@ -639,25 +653,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   categoryHeader: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
+    ...TYPE_SCALE.overline,
+    fontFamily: FONT_FAMILY.sansBold,
     paddingHorizontal: 4,
   },
   categoryCard: {
-    borderRadius: 20,
-    borderWidth: 1,
+    borderRadius: RADII.lg,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 2,
   },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 56,
     paddingVertical: 11,
     paddingHorizontal: 12,
     gap: 12,
@@ -665,7 +673,7 @@ const styles = StyleSheet.create({
   itemIconWrap: {
     width: 36,
     height: 36,
-    borderRadius: 10,
+    borderRadius: RADII.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -680,20 +688,21 @@ const styles = StyleSheet.create({
   },
   itemTitle: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   itemSubtitle: {
     fontSize: 11.5,
+    fontFamily: FONT_FAMILY.sans,
   },
   itemBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
   },
   itemBadgeText: {
     color: '#ffffff',
     fontSize: 9.5,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansBold,
     textTransform: 'uppercase',
   },
   itemDivider: {
@@ -707,7 +716,7 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontSize: 11,
-    fontWeight: '500',
+    fontFamily: FONT_FAMILY.sansMedium,
     textAlign: 'center',
   },
 });

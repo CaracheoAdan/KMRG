@@ -1,5 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import type { ThemePalette } from '../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../theme/designSystem';
+import { triggerSelection } from '../utils/haptics';
 import {
   StyleSheet,
   Text,
@@ -55,11 +63,7 @@ import {
 import { playGameSound } from '../services/gameSoundService';
 import { notifyPartnerPushByProfile } from '../services/NotificationService';
 
-const SERIF_FONT = Platform.select({
-  ios: 'Georgia',
-  android: 'serif',
-  default: 'Georgia, serif',
-});
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 type SubTab = 'pending' | 'watched' | 'bucket' | 'roulette';
 type MovieSortMode = 'recent' | 'oldest' | 'rating' | 'alpha';
@@ -436,12 +440,12 @@ export const MoviesScreen: React.FC = () => {
 
     const unsubInteractions = subscribeRealtimeInteractions((row) => {
       if (row.type === 'sync_movies_state') {
-        handleIncomingMovies(row.payload, row.sender);
+        handleIncomingMovies(row.payload, typeof row.sender === 'string' ? row.sender : undefined);
       }
     });
     const unsubCoupleStates = subscribeRealtimeCoupleStates((row) => {
       if (row.state_key === 'sync_movies_state') {
-        handleIncomingMovies(row.payload, row.sender);
+        handleIncomingMovies(row.payload, typeof row.sender === 'string' ? row.sender : undefined);
       }
     });
 
@@ -962,7 +966,13 @@ export const MoviesScreen: React.FC = () => {
       >
         {/* Selector Editorial de 4 Sub-Pestañas */}
         <View style={styles.tabsWrapper}>
-          <View style={[styles.equalTabsRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.equalTabsRow,
+              { backgroundColor: colors.surface, borderColor: colors.hairline },
+              elevation(1, colors),
+            ]}
+          >
             {[
               { id: 'pending', label: 'Por Ver', icon: 'film-outline', activeIcon: 'film', count: pendingMovies.length },
               { id: 'watched', label: 'Vistas', icon: 'star-outline', activeIcon: 'star', count: watchedMovies.length },
@@ -986,6 +996,7 @@ export const MoviesScreen: React.FC = () => {
                 <PressableScale
                   key={t.id}
                   onPress={() => {
+                    triggerSelection();
                     setMoviePage(0);
                     setBucketPage(0);
                     setSubTab(t.id as SubTab);
@@ -1008,7 +1019,7 @@ export const MoviesScreen: React.FC = () => {
                     style={[
                       styles.equalTabBtnText,
                       active
-                        ? { color: colors.primaryOn, fontWeight: '800' }
+                        ? { color: colors.primaryOn, fontFamily: FONT_FAMILY.sansSemi }
                         : { color: colors.textSecondary },
                     ]}
                     numberOfLines={1}
@@ -1020,14 +1031,15 @@ export const MoviesScreen: React.FC = () => {
                       style={[
                         styles.tabBadge,
                         {
-                          backgroundColor: active ? 'rgba(255,255,255,0.24)' : colors.surface,
-                          borderColor: active ? 'rgba(255,255,255,0.38)' : colors.border,
+                          backgroundColor: active ? 'rgba(255,255,255,0.22)' : colors.surface,
+                          borderColor: active ? 'rgba(255,255,255,0.36)' : colors.hairline,
                         },
                       ]}
                     >
                       <Text
                         style={[
                           styles.tabBadgeText,
+                          TYPE_SCALE.numeric,
                           { color: active ? colors.primaryOn : colors.textSecondary },
                         ]}
                       >
@@ -1048,7 +1060,7 @@ export const MoviesScreen: React.FC = () => {
             <LinearGradient
               colors={
                 isDark
-                  ? ['#231a32', '#141020']
+                  ? [colors.surfaceElevated, colors.surface]
                   : [colors.primary, colors.primaryDark]
               }
               start={{ x: 0, y: 0 }}
@@ -1056,16 +1068,28 @@ export const MoviesScreen: React.FC = () => {
               style={[
                 styles.cinemaHeroBanner,
                 {
-                  borderColor: isDark ? `${colors.primary}45` : colors.primary,
-                  borderRadius: 22,
+                  borderColor: isDark ? colors.hairline : colors.primary,
+                  borderRadius: RADII.lg,
                 },
+                elevation(2, colors),
               ]}
             >
               <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={[styles.cinemaHeroEyebrow, { color: 'rgba(255,255,255,0.82)' }]}>
+                <Text
+                  style={[
+                    styles.cinemaHeroEyebrow,
+                    { color: isDark ? colors.primary : 'rgba(255,255,255,0.84)' },
+                  ]}
+                >
                   {subTab === 'pending' ? 'PRÓXIMAS FUNCIONES' : 'ARCHIVO DE CINE'}
                 </Text>
-                <Text style={[styles.cinemaHeroTitle, { color: '#ffffff' }]} numberOfLines={1}>
+                <Text
+                  style={[
+                    styles.cinemaHeroTitle,
+                    { color: isDark ? colors.text : '#ffffff', fontFamily: FONT_FAMILY.display },
+                  ]}
+                  numberOfLines={1}
+                >
                   {subTab === 'pending'
                     ? pendingMovies.length === 1
                       ? '1 peli en cartelera'
@@ -1075,15 +1099,43 @@ export const MoviesScreen: React.FC = () => {
                       : `${watchedMovies.length} vistas en pareja`}
                 </Text>
                 <View style={styles.cinemaStatsRow}>
-                  <View style={[styles.cinemaStatPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.3)' }]}>
-                    <Ionicons name="star" size={11} color="#fde047" />
-                    <Text style={[styles.cinemaStatText, { color: '#ffffff' }]}>
+                  <View
+                    style={[
+                      styles.cinemaStatPill,
+                      {
+                        backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)',
+                        borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.3)',
+                      },
+                    ]}
+                  >
+                    <Ionicons name="star" size={11} color={isDark ? colors.warning : '#fde047'} />
+                    <Text
+                      style={[
+                        styles.cinemaStatText,
+                        TYPE_SCALE.numeric,
+                        { color: isDark ? colors.text : '#ffffff' },
+                      ]}
+                    >
                       Prom. {coupleAvgScore}
                     </Text>
                   </View>
-                  <View style={[styles.cinemaStatPill, { backgroundColor: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.3)' }]}>
-                    <Ionicons name="film-outline" size={11} color="#ffffff" />
-                    <Text style={[styles.cinemaStatText, { color: '#ffffff' }]}>
+                  <View
+                    style={[
+                      styles.cinemaStatPill,
+                      {
+                        backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.18)',
+                        borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.3)',
+                      },
+                    ]}
+                  >
+                    <Ionicons name="film-outline" size={11} color={isDark ? colors.text : '#ffffff'} />
+                    <Text
+                      style={[
+                        styles.cinemaStatText,
+                        TYPE_SCALE.numeric,
+                        { color: isDark ? colors.text : '#ffffff' },
+                      ]}
+                    >
                       {state.movies.length} totales
                     </Text>
                   </View>
@@ -1094,30 +1146,45 @@ export const MoviesScreen: React.FC = () => {
                 <View style={{ gap: 6 }}>
                   <PressableScale
                     onPress={handleSpinMovieRoulette}
-                    style={[styles.heroRouletteBtn, { backgroundColor: '#ffffff' }]}
+                    haptic
+                    style={[
+                      styles.heroRouletteBtn,
+                      { backgroundColor: isDark ? colors.primary : '#ffffff' },
+                    ]}
                     scaleTo={0.94}
                     accessibilityLabel="Elegir película al azar"
                   >
-                    <Ionicons name="shuffle" size={16} color={colors.primary} />
-                    <Text style={[styles.heroRouletteBtnText, { color: colors.primary }]}>
+                    <Ionicons name="shuffle" size={16} color={isDark ? colors.primaryOn : colors.primary} />
+                    <Text
+                      style={[
+                        styles.heroRouletteBtnText,
+                        { color: isDark ? colors.primaryOn : colors.primary },
+                      ]}
+                    >
                       Al Azar
                     </Text>
                   </PressableScale>
                   <PressableScale
                     onPress={() => setIsMatchModalOpen(true)}
+                    haptic
                     style={[
                       styles.heroRouletteBtn,
                       {
-                        backgroundColor: 'rgba(255,255,255,0.2)',
+                        backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.2)',
                         borderWidth: 1,
-                        borderColor: 'rgba(255,255,255,0.36)',
+                        borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.36)',
                       },
                     ]}
                     scaleTo={0.94}
                     accessibilityLabel="Abrir Match de Películas"
                   >
-                    <Ionicons name="heart" size={15} color="#ffffff" />
-                    <Text style={[styles.heroRouletteBtnText, { color: '#ffffff' }]}>
+                    <Ionicons name="heart" size={15} color={isDark ? colors.primary : '#ffffff'} />
+                    <Text
+                      style={[
+                        styles.heroRouletteBtnText,
+                        { color: isDark ? colors.text : '#ffffff' },
+                      ]}
+                    >
                       Match
                     </Text>
                   </PressableScale>
@@ -1127,13 +1194,19 @@ export const MoviesScreen: React.FC = () => {
                   style={[
                     styles.heroScoreCard,
                     {
-                      backgroundColor: 'rgba(255,255,255,0.2)',
-                      borderColor: 'rgba(255,255,255,0.36)',
+                      backgroundColor: isDark ? colors.surfaceAlt : 'rgba(255,255,255,0.2)',
+                      borderColor: isDark ? colors.hairline : 'rgba(255,255,255,0.36)',
                     },
                   ]}
                 >
-                  <Ionicons name="star" size={16} color="#fde047" />
-                  <Text style={[styles.heroScoreValue, { color: '#ffffff' }]}>
+                  <Ionicons name="star" size={16} color={isDark ? colors.warning : '#fde047'} />
+                  <Text
+                    style={[
+                      styles.heroScoreValue,
+                      TYPE_SCALE.numeric,
+                      { color: isDark ? colors.text : '#ffffff' },
+                    ]}
+                  >
                     {coupleAvgScore}
                   </Text>
                 </View>
@@ -1141,8 +1214,14 @@ export const MoviesScreen: React.FC = () => {
             </LinearGradient>
 
             {/* Barra de Búsqueda + Catálogo en Vivo */}
-            <View style={[styles.quickAddCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={[styles.quickAddInputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+            <View
+              style={[
+                styles.quickAddCard,
+                { backgroundColor: colors.surface, borderColor: colors.hairline },
+                elevation(1, colors),
+              ]}
+            >
+              <View style={[styles.quickAddInputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.hairline }]}>
                 <Ionicons name="search" size={16} color={colors.textMuted} style={{ marginLeft: 4 }} />
                 <TextInput
                   value={quickTitle}
@@ -2151,9 +2230,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginBottom: 2,
   },
   cinemaHeroTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 19,
+    fontFamily: FONT_FAMILY.display,
+    letterSpacing: -0.3,
   },
   cinemaStatsRow: {
     flexDirection: 'row',
@@ -2201,9 +2280,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     borderWidth: 1,
   },
   heroScoreValue: {
-    fontSize: 16,
-    fontWeight: '900',
-    fontFamily: SERIF_FONT,
+    fontSize: 17,
+    fontFamily: FONT_FAMILY.display,
   },
   quickAddCard: {
     backgroundColor: c.surface,
@@ -2337,15 +2415,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   movieCard: {
     backgroundColor: c.surface,
-    borderRadius: 18,
-    padding: 12,
+    borderRadius: 20,
+    padding: SPACE[3],
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 1,
+    borderColor: c.hairline,
+    ...elevation(1, c),
   },
   movieCardTop: {
     flexDirection: 'row',
@@ -2421,11 +2495,10 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontWeight: '700',
   },
   movieTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
+    fontSize: 16,
     color: c.text,
-    fontFamily: SERIF_FONT,
-    lineHeight: 20,
+    fontFamily: FONT_FAMILY.displaySemi,
+    lineHeight: 21,
   },
   movieDirectorText: {
     fontSize: 11,
@@ -2541,9 +2614,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     gap: 10,
   },
   bucketHeroTitleSerif: {
-    fontSize: 21,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 22,
+    fontFamily: FONT_FAMILY.display,
     letterSpacing: -0.3,
     marginTop: 1,
   },
@@ -2618,15 +2690,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: c.surface,
-    borderRadius: 18,
-    padding: 13,
+    borderRadius: 20,
+    padding: SPACE[3],
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    borderColor: c.hairline,
+    ...elevation(1, c),
   },
   dreamIconBox: {
     width: 42,
@@ -2667,10 +2735,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
   },
   bucketTitle: {
-    fontSize: 15.5,
-    lineHeight: 20,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 16,
+    lineHeight: 21,
+    fontFamily: FONT_FAMILY.displaySemi,
     color: c.text,
   },
   bucketMetaRow: {
@@ -2699,12 +2766,13 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   foodWheelCard: {
     backgroundColor: c.surface,
-    borderRadius: 22,
-    padding: 14,
+    borderRadius: RADII.lg,
+    padding: SPACE[4],
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: c.border,
-    gap: 12,
+    borderColor: c.hairline,
+    gap: SPACE[3],
+    ...elevation(1, c),
   },
   foodStageHeader: {
     width: '100%' as const,
@@ -2720,10 +2788,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginBottom: 4,
   },
   foodWheelTitle: {
-    fontSize: 19,
-    fontWeight: '800',
+    fontSize: 20,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
     marginTop: 6,
   },
   foodWheelSub: {
@@ -2747,9 +2814,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     letterSpacing: 1,
   },
   foodResultValue: {
-    fontSize: 21,
-    fontWeight: '900',
-    fontFamily: SERIF_FONT,
+    fontSize: 22,
+    fontFamily: FONT_FAMILY.display,
     marginTop: 4,
     textAlign: 'center',
   },
@@ -2779,9 +2845,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginBottom: 10,
   },
   foodMenuTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 15,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   foodPresetChip: {
     paddingHorizontal: 10,
@@ -2817,10 +2882,10 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 18,
+    padding: SPACE[4],
   },
   rouletteModalCard: {
     width: '100%',

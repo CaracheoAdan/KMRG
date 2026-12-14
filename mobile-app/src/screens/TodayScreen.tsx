@@ -1,5 +1,13 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { FONTS, type ThemePalette } from '../theme/designSystem';
+import {
+  FONTS,
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  elevation,
+  type ThemePalette,
+} from '../theme/designSystem';
 import {
   StyleSheet,
   Text,
@@ -26,6 +34,8 @@ import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../components/ui/Icon';
 import { FadeSection, PressableScale, HeartbeatButton, SkeletonBlock } from '../components/ui/Kit';
+import { Badge } from '../components/ui/Chip';
+import { NumberTicker } from '../components/ui/NumberTicker';
 import { Message, HomeState, UserProfile } from '../types';
 import { useProfile } from '../contexts/ProfileContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -127,7 +137,7 @@ import { MilestoneCelebrationModal } from '../components/today/MilestoneCelebrat
 import { MoodEditorModal } from '../components/today/MoodEditorModal';
 import { NextEventModal } from '../components/today/NextEventModal';
 
-const SERIF_FONT = FONTS.serif;
+const SERIF_FONT = FONT_FAMILY.displaySemi;
 
 export const TodayScreen: React.FC = () => {
   const { colors, isDark, primaryColor, currentMaterial } = useTheme();
@@ -1334,15 +1344,23 @@ export const TodayScreen: React.FC = () => {
             colors={[colors.paper, colors.surface]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={[styles.dsHero, { borderLeftWidth: 4, borderLeftColor: colors.primary }]}
+            style={[
+              styles.dsHero,
+              {
+                borderColor: colors.hairline,
+                borderLeftWidth: 3.5,
+                borderLeftColor: colors.primary,
+              },
+              elevation(2, colors),
+            ]}
           >
             <Text style={[styles.dsQuoteMark, { color: colors.primary }]} pointerEvents="none">
               “
             </Text>
 
             <View style={styles.heroTopRow}>
-              <View style={[styles.dsBadge, { backgroundColor: colors.surface }]}>
-                <Ionicons name="sparkles" size={13} color={colors.primary} />
+              <View style={[styles.dsBadge, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons name={isTodayLetterSealed && message ? 'mail' : 'sparkles'} size={13} color={colors.primary} />
                 <Text
                   style={[styles.dsBadgeText, { color: colors.primary }]}
                   numberOfLines={1}
@@ -1353,27 +1371,30 @@ export const TodayScreen: React.FC = () => {
                     : 'Carta del día'}
                 </Text>
               </View>
-              <Text style={styles.dsDate} maxFontSizeMultiplier={1.2}>
+              <Text style={[styles.dsDate, TYPE_SCALE.numeric]} maxFontSizeMultiplier={1.2}>
                 {formatDisplayDate(new Date(), { day: 'numeric', month: 'short' })}
               </Text>
             </View>
 
             <View style={styles.heroBodyRow}>
-              <TouchableOpacity
+              <PressableScale
                 onPress={() => {
                   if (message) {
-                    triggerLightTap();
                     if (isTodayLetterSealed) {
+                      triggerSoftSuccess();
                       playGameSound('envelope');
                       setUnsealedLetterIds((prev) => ({ ...prev, [message.id]: true }));
                       setMessage((prev) => (prev ? { ...prev, is_read: true } : prev));
                       void markMessageAsRead(message.id);
                       void markSupabaseMessageRead(message.id);
+                    } else {
+                      triggerLightTap();
                     }
                     setIsLetterModalOpen(true);
                   }
                 }}
-                activeOpacity={0.85}
+                disabled={!message}
+                scaleTo={0.985}
                 style={styles.dsLetterTouch}
               >
                 {loading ? (
@@ -1387,7 +1408,7 @@ export const TodayScreen: React.FC = () => {
                     style={{
                       flexDirection: 'row',
                       alignItems: 'center',
-                      gap: 10,
+                      gap: 12,
                       paddingVertical: 6,
                     }}
                   >
@@ -1395,34 +1416,32 @@ export const TodayScreen: React.FC = () => {
                       colors={[colors.primary, colors.primaryDark]}
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 1 }}
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 22,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderWidth: 2,
-                        borderColor: 'rgba(255,255,255,0.65)',
-                        shadowColor: colors.primary,
-                        shadowOffset: { width: 0, height: 4 },
-                        shadowOpacity: 0.35,
-                        shadowRadius: 8,
-                        elevation: 5,
-                      }}
+                      style={[
+                        {
+                          width: 46,
+                          height: 46,
+                          borderRadius: 23,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          borderWidth: 1.5,
+                          borderColor: 'rgba(255,255,255,0.6)',
+                        },
+                        elevation(2, colors),
+                      ]}
                     >
-                      <Ionicons name="mail" size={20} color="#ffffff" />
+                      <Ionicons name="mail" size={20} color={colors.primaryOn} />
                     </LinearGradient>
                     <View style={{ flex: 1 }}>
                       <Text
-                        style={[styles.dsLetterText, { fontSize: 15, lineHeight: 20 }]}
+                        style={[styles.dsLetterText, { fontSize: 16, lineHeight: 22 }]}
                         numberOfLines={1}
                       >
                         Tienes una carta sellada
                       </Text>
                       <Text
                         style={{
-                          fontSize: 11.5,
-                          fontWeight: '700',
+                          fontSize: 12,
+                          fontFamily: FONT_FAMILY.sansSemi,
                           color: colors.primary,
                           marginTop: 2,
                         }}
@@ -1435,7 +1454,10 @@ export const TodayScreen: React.FC = () => {
                 ) : (
                   <>
                     <Text
-                      style={styles.dsLetterText}
+                      style={[
+                        styles.dsLetterText,
+                        !message && { fontFamily: FONT_FAMILY.serifItalic, color: colors.textSecondary },
+                      ]}
                       numberOfLines={3}
                       ellipsizeMode="tail"
                       maxFontSizeMultiplier={1.2}
@@ -1446,19 +1468,19 @@ export const TodayScreen: React.FC = () => {
                         ? 'Cada instante de mi día estás en mi mente y en mi corazón, mi vida.'
                         : `Programa una carta sorpresa para ${getDisplayName('Karla')} desde la pestaña Escribir.`}”
                     </Text>
-                    {message && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    {message ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5, flexWrap: 'wrap' }}>
                         {parsedTodayLetter.photoUrl && (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: `${colors.primary}18`, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.accentSoft, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
                             <Ionicons name="image" size={10} color={colors.primary} />
-                            <Text style={{ fontSize: 9.5, fontWeight: '700', color: colors.primary }}>Foto</Text>
+                            <Text style={{ fontSize: 10, fontFamily: FONT_FAMILY.sansSemi, color: colors.primary }}>Foto</Text>
                           </View>
                         )}
                         {currentLetterExtra?.reaction && (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.surface, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999 }}>
-                            <Text style={{ fontSize: 10.5 }}>{currentLetterExtra.reaction}</Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: colors.surfaceAlt, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 }}>
+                            <Text style={{ fontSize: 11 }}>{currentLetterExtra.reaction}</Text>
                             {currentLetterExtra.replyText ? (
-                              <Text style={{ fontSize: 9.5, color: colors.textSecondary, maxWidth: 110 }} numberOfLines={1}>
+                              <Text style={{ fontSize: 10, color: colors.textSecondary, maxWidth: 110, fontFamily: FONT_FAMILY.sans }} numberOfLines={1}>
                                 “{currentLetterExtra.replyText}”
                               </Text>
                             ) : null}
@@ -1471,10 +1493,17 @@ export const TodayScreen: React.FC = () => {
                           Toca para leer completa
                         </Text>
                       </View>
+                    ) : (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5 }}>
+                        <Ionicons name="mail-open-outline" size={12} color={colors.textMuted} />
+                        <Text style={[styles.readMoreHint, { color: colors.textMuted, marginTop: 0 }]}>
+                          Aún no hay carta programada para hoy
+                        </Text>
+                      </View>
                     )}
                   </>
                 )}
-              </TouchableOpacity>
+              </PressableScale>
 
               <View style={styles.heartButtonWrapper}>
                 <HeartbeatButton
@@ -1669,7 +1698,12 @@ export const TodayScreen: React.FC = () => {
             {/* Tarjeta Izquierda: Días de relación (Hero Editorial con Gradiente de Marca) */}
             <PressableScale
               onPress={() => setShowAnniversaryPicker(true)}
-              style={[styles.timeCardHalf, { borderColor: colors.primary, shadowColor: colors.primary }]}
+              haptic
+              style={[
+                styles.timeCardHalf,
+                { borderColor: `${colors.primary}45` },
+                elevation(2, colors),
+              ]}
               accessibilityLabel="Días de relación"
             >
               <LinearGradient
@@ -1684,10 +1718,10 @@ export const TodayScreen: React.FC = () => {
 
                 <View style={styles.timeCardHeaderRow}>
                   <View style={styles.timeCardLabelWrap}>
-                    <View style={[styles.timeIconCircle, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
+                    <View style={[styles.timeIconCircle, { backgroundColor: 'rgba(255,255,255,0.2)', borderColor: 'transparent' }]}>
                       <Ionicons name="infinite" size={12} color={colors.primaryOn} />
                     </View>
-                    <Text style={[styles.timeCardLabelText, { color: colors.primaryOn }]} numberOfLines={1}>
+                    <Text style={[styles.timeCardLabelText, TYPE_SCALE.overline, { color: colors.primaryOn }]} numberOfLines={1}>
                       JUNTOS
                     </Text>
                   </View>
@@ -1695,13 +1729,14 @@ export const TodayScreen: React.FC = () => {
                   <TouchableOpacity
                     onPress={(e: any) => {
                       e?.stopPropagation?.();
+                      triggerLightTap();
                       setIsSpecialDayModalOpen(true);
                     }}
                     style={[
                       styles.mesarioBadge,
                       {
-                        backgroundColor: 'rgba(255,255,255,0.22)',
-                        borderColor: 'rgba(255,255,255,0.38)',
+                        backgroundColor: 'rgba(255,255,255,0.2)',
+                        borderColor: 'rgba(255,255,255,0.32)',
                       },
                     ]}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -1710,6 +1745,7 @@ export const TodayScreen: React.FC = () => {
                     <Text
                       style={[
                         styles.mesarioBadgeText,
+                        TYPE_SCALE.numeric,
                         { color: colors.primaryOn },
                       ]}
                       numberOfLines={1}
@@ -1723,23 +1759,19 @@ export const TodayScreen: React.FC = () => {
 
                 <View style={styles.timeCardHalfBody}>
                   <View style={styles.timeHeroLockup}>
-                    <Text
+                    <NumberTicker
+                      value={timeTogether.totalDays}
                       style={[styles.timeHalfBigNumber, { color: colors.primaryOn }]}
-                      numberOfLines={1}
-                      adjustsFontSizeToFit={timeTogether.totalDays >= 10000}
-                      minimumFontScale={0.85}
-                    >
-                      {timeTogether.totalDays}
-                    </Text>
+                    />
                     <View style={styles.timeHeroLabelCol}>
-                      <View style={[styles.timeDaysTag, { backgroundColor: 'rgba(255,255,255,0.24)' }]}>
+                      <View style={[styles.timeDaysTag, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
                         <Ionicons name="heart" size={9} color={colors.primaryOn} />
                         <Text style={[styles.timeDaysTagText, { color: colors.primaryOn }]}>DÍAS</Text>
                       </View>
                     </View>
                   </View>
 
-                  <Text style={[styles.timeHalfSubtext, { color: colors.primaryOn, opacity: 0.9 }]} numberOfLines={1}>
+                  <Text style={[styles.timeHalfSubtext, TYPE_SCALE.numeric, { color: colors.primaryOn, opacity: 0.9 }]} numberOfLines={1}>
                     {timeTogether.years > 0 ? `${timeTogether.years}a ` : ''}
                     {timeTogether.months > 0 ? `${timeTogether.months}m ` : ''}
                     {timeTogether.days}d de amor
@@ -1751,7 +1783,8 @@ export const TodayScreen: React.FC = () => {
             {/* Tarjeta Derecha: Cuadrito para agendar citas */}
             <PressableScale
               onPress={openNextEventEditor}
-              style={styles.timeCardHalf}
+              haptic
+              style={[styles.timeCardHalf, { borderColor: colors.hairline }, elevation(1, colors)]}
               accessibilityLabel="Próxima cita especial"
             >
               <LinearGradient
@@ -1766,10 +1799,10 @@ export const TodayScreen: React.FC = () => {
 
                 <View style={styles.timeCardHeaderRow}>
                   <View style={styles.timeCardLabelWrap}>
-                    <View style={[styles.timeIconCircle, { backgroundColor: colors.surface }]}>
+                    <View style={[styles.timeIconCircle, { backgroundColor: colors.surface, borderColor: colors.hairline }]}>
                       <Ionicons name="calendar-outline" size={12} color={colors.primary} />
                     </View>
-                    <Text style={styles.timeCardLabelText} numberOfLines={1}>
+                    <Text style={[styles.timeCardLabelText, TYPE_SCALE.overline]} numberOfLines={1}>
                       PRÓXIMA CITA
                     </Text>
                   </View>
@@ -1786,6 +1819,7 @@ export const TodayScreen: React.FC = () => {
                     <Text
                       style={[
                         styles.mesarioBadgeText,
+                        TYPE_SCALE.numeric,
                         { color: hasValidNextEvent ? colors.primaryOn : colors.primary },
                       ]}
                       numberOfLines={1}
@@ -1820,19 +1854,19 @@ export const TodayScreen: React.FC = () => {
                         styles.nextEventDatePill,
                         {
                           backgroundColor: colors.surface,
-                          borderColor: `${colors.primary}28`,
+                          borderColor: colors.hairline,
                         },
                       ]}
                     >
                       <Ionicons name="calendar" size={11} color={colors.primary} />
-                      <Text style={[styles.nextEventDatePillText, { color: colors.text }]} numberOfLines={1}>
+                      <Text style={[styles.nextEventDatePillText, TYPE_SCALE.numeric, { color: colors.text }]} numberOfLines={1}>
                         {formatDisplayDate(displayedNextEvent.date, {
                           day: 'numeric',
                           month: 'short',
                         })}
                       </Text>
                       <Text style={[styles.nextEventMetaDot, { color: colors.textMuted }]}>·</Text>
-                      <Text style={[styles.nextEventDateSub, { color: colors.textMuted }]} numberOfLines={1}>
+                      <Text style={[styles.nextEventDateSub, TYPE_SCALE.numeric, { color: colors.textMuted }]} numberOfLines={1}>
                         {displayedNextEvent.time
                           ? formatDisplayTime12(displayedNextEvent.time)
                           : 'Todo el día'}
@@ -1885,66 +1919,38 @@ export const TodayScreen: React.FC = () => {
               setIsEditingPetName(false);
               setIsPetModalOpen(true);
             }}
-            style={styles.dsPetCardHorizontal}
+            haptic
+            style={[styles.dsPetCardHorizontal, { borderColor: colors.hairline }, elevation(1, colors)]}
             accessibilityLabel={petInfo.name || 'Pochito'}
           >
-            <View style={styles.petBearIconContainer}>
+            <View style={[styles.petBearIconContainer, { backgroundColor: colors.accentSoft, borderColor: `${colors.primary}28` }]}>
               <PochitoBear mood={petInfo.mood} size="sm" accessory={petInfo.accessory} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, gap: 2 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <Text style={styles.dsQuickTitle} numberOfLines={1}>
                   {petInfo.name || 'Pochito'}
                 </Text>
-                <View
-                  style={[
-                    styles.petLevelTag,
-                    {
-                      backgroundColor:
-                        petInfo.mood === 'feliz'
-                          ? isDark
-                            ? 'rgba(5, 150, 105, 0.2)'
-                            : '#ecfdf5'
-                          : petInfo.mood === 'seria'
-                          ? isDark
-                            ? 'rgba(217, 119, 6, 0.2)'
-                            : '#fffbeb'
-                          : colors.surfaceAlt,
-                      borderColor:
-                        petInfo.mood === 'feliz'
-                          ? isDark
-                            ? 'rgba(52, 211, 153, 0.4)'
-                            : '#a7f3d0'
-                          : petInfo.mood === 'seria'
-                          ? isDark
-                            ? 'rgba(251, 191, 36, 0.4)'
-                            : '#fde68a'
-                          : colors.border,
-                      borderWidth: 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.petLevelTagText,
-                      {
-                        color:
-                          petInfo.mood === 'feliz'
-                            ? colors.success
-                            : petInfo.mood === 'seria'
-                            ? colors.warning
-                            : colors.textSecondary,
-                      },
-                    ]}
-                  >
-                    {petInfo.mood === 'feliz' ? 'Feliz' : petInfo.mood === 'seria' ? 'Serio' : 'Triste'}
-                  </Text>
-                </View>
-                <View style={[styles.petLevelTag, { backgroundColor: `${colors.primary}18` }]}>
-                  <Text style={[styles.petLevelTagText, { color: colors.primary }]}>Nv. {petInfo.level}</Text>
-                </View>
+                <Badge
+                  tone={
+                    petInfo.mood === 'feliz'
+                      ? 'success'
+                      : petInfo.mood === 'seria'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                  label={
+                    petInfo.mood === 'feliz'
+                      ? 'Feliz'
+                      : petInfo.mood === 'seria'
+                        ? 'Serio'
+                        : 'Triste'
+                  }
+                  numeric={false}
+                />
+                <Badge tone="accent" label={`Nv. ${petInfo.level}`} numeric />
               </View>
-              <Text style={styles.dsQuickSub} numberOfLines={1}>
+              <Text style={[styles.dsQuickSub, TYPE_SCALE.numeric]} numberOfLines={1}>
                 {petInfo.leader === 'Empate'
                   ? `Amor parejo (${petInfo.heartsFedKarla} c/u) · ${petInfo.effectiveHappiness}% bienestar`
                   : `Más mimado por ${petInfo.leader === 'Karla' ? 'Karlita' : 'Javier'} (${
@@ -2118,10 +2124,10 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   fixedRootContainer: {
     flexGrow: 1,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 14,
-    gap: 10,
+    paddingHorizontal: SPACE[4],
+    paddingTop: SPACE[3],
+    paddingBottom: SPACE[4],
+    gap: SPACE[3],
     justifyContent: 'space-between',
   },
   sectionHero: {
@@ -2158,16 +2164,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   dsHero: {
     flex: 1,
     backgroundColor: c.paper,
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    borderRadius: RADII.lg,
+    paddingHorizontal: SPACE[4],
+    paddingVertical: SPACE[3],
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.09,
-    shadowRadius: 16,
-    elevation: 4,
+    borderColor: c.hairline,
     overflow: 'hidden',
     justifyContent: 'space-between',
   },
@@ -2323,12 +2324,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     fontSize: 17.5,
     lineHeight: 24,
     color: c.text,
-    fontFamily: SERIF_FONT,
-    fontWeight: '600',
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   readMoreHint: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sansSemi,
     marginTop: 2,
   },
   heartButtonWrapper: {
@@ -2352,46 +2352,31 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flex: 1,
     minWidth: 0,
     backgroundColor: c.surface,
-    borderRadius: 18,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: 20,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: SPACE[2],
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 1,
+    borderColor: c.hairline,
     justifyContent: 'space-between',
   },
   timeCardFull: {
     flex: 1,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
+    borderColor: c.hairline,
     overflow: 'hidden',
   },
   timeAndEventRow: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: 10,
+    gap: SPACE[3],
   },
   timeCardHalf: {
     flex: 1,
-    borderRadius: 24,
+    borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 14,
-    elevation: 4,
+    borderColor: c.hairline,
     overflow: 'hidden',
   },
   timeCardHalfBody: {
@@ -2401,16 +2386,15 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     flex: 1,
   },
   timeHalfBigNumber: {
-    fontSize: 42,
-    lineHeight: 46,
-    fontWeight: '900',
-    fontFamily: SERIF_FONT,
+    fontSize: 40,
+    lineHeight: 44,
+    fontFamily: FONT_FAMILY.display,
     letterSpacing: -1,
     includeFontPadding: false,
   },
   timeHalfSubtext: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: FONT_FAMILY.sansMedium,
     marginTop: 2,
   },
   timeCardHalfBodyEmpty: {
@@ -2431,12 +2415,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   emptyCalendarText: {
     fontSize: 15,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.displaySemi,
   },
   emptyCalendarSub: {
-    fontSize: 10.5,
-    fontWeight: '600',
+    fontSize: 11,
+    fontFamily: FONT_FAMILY.sansMedium,
   },
   nextEventTitleRow: {
     flexDirection: 'row',
@@ -2452,9 +2435,8 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   nextEventCardTitle: {
     flex: 1,
-    fontSize: 18,
-    fontWeight: '800',
-    fontFamily: SERIF_FONT,
+    fontSize: 17.5,
+    fontFamily: FONT_FAMILY.displaySemi,
     lineHeight: 22,
     letterSpacing: -0.3,
   },
@@ -2775,10 +2757,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     color: c.textMuted,
   },
   moodPersonName: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 13,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.displaySemi,
     flexShrink: 1,
   },
   meBadge: {
@@ -2880,16 +2861,11 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   dsPetCardHorizontal: {
     flex: 1,
     backgroundColor: c.surface,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderRadius: 20,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: SPACE[2],
     borderWidth: 1,
-    borderColor: c.border,
-    shadowColor: c.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 1,
+    borderColor: c.hairline,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -2897,12 +2873,12 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     width: 54,
     height: 58,
     borderRadius: 18,
-    backgroundColor: `${c.primary}12`,
-    borderWidth: 1.5,
-    borderColor: `${c.primary}30`,
+    backgroundColor: c.accentSoft,
+    borderWidth: 1,
+    borderColor: `${c.primary}28`,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: SPACE[3],
     overflow: 'visible',
   },
   petLevelTag: {
@@ -2912,15 +2888,16 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   petLevelTagText: {
     fontSize: 10,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
   dsQuickTitle: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 14,
+    fontFamily: FONT_FAMILY.displaySemi,
     color: c.text,
   },
   dsQuickSub: {
-    fontSize: 9.5,
+    fontSize: 10.5,
+    fontFamily: FONT_FAMILY.sans,
     color: c.textMuted,
     marginTop: 1,
   },
@@ -3180,17 +3157,17 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: c.overlay,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: SPACE[5],
   },
   modalCard: {
     width: '100%',
     maxWidth: 390,
     backgroundColor: c.surface,
-    borderRadius: 24,
-    padding: 20,
+    borderRadius: RADII.lg,
+    padding: SPACE[5],
   },
   modalHeader: {
     flexDirection: 'row',
@@ -3199,10 +3176,9 @@ const makeStyles = (c: ThemePalette) => StyleSheet.create({
     marginBottom: 10,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 20,
     color: c.text,
-    fontFamily: SERIF_FONT,
+    fontFamily: FONT_FAMILY.display,
   },
   modalSubtitle: {
     fontSize: 12,

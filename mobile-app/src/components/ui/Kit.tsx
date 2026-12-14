@@ -10,12 +10,31 @@ import {
   View,
   Text,
   StyleSheet,
-  Animated,
 } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './Icon';
 import { useTheme } from '../../contexts/ThemeContext';
-import { MIN_TOUCH, RADII, SPACING, TYPE_SCALE } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  MIN_TOUCH,
+  RADII,
+  SPACE,
+  SPACING,
+  TYPE_SCALE,
+  elevation,
+} from '../../theme/designSystem';
+import { DURATIONS, PRESS_SCALE, SPRINGS, STAGGER_MS } from '../../theme/motion';
 import { triggerHeartbeatHaptic, triggerLightTap } from '../../utils/haptics';
 
 let cachedReduceMotion: boolean | null = null;
@@ -52,7 +71,25 @@ export function useReducedMotion(): boolean {
   return reduced;
 }
 
-/** Tarjeta/botón con feedback suave al tocar (escala elástica con native driver y soporte Reduce Motion). */
+const OUTER_LAYOUT_KEYS = new Set([
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'flexBasis',
+  'width',
+  'maxWidth',
+  'minWidth',
+  'alignSelf',
+  'margin',
+  'marginHorizontal',
+  'marginVertical',
+  'marginTop',
+  'marginBottom',
+  'marginLeft',
+  'marginRight',
+]);
+
+/** Tarjeta/botón con feedback suave al tocar (resorte Reanimated y soporte Reduce Motion). */
 export const PressableScale: React.FC<{
   onPress?: () => void;
   onLongPress?: () => void;
@@ -70,62 +107,52 @@ export const PressableScale: React.FC<{
   style,
   children,
   accessibilityLabel,
-  scaleTo = 0.96,
+  scaleTo = PRESS_SCALE,
   hitSlop,
   haptic = false,
 }) => {
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useSharedValue(1);
+  const opacity = useSharedValue(1);
   const reducedMotion = useReducedMotion();
 
   const handlePressIn = () => {
     if (haptic) triggerLightTap();
-    if (reducedMotion) return;
-    Animated.spring(scale, {
-      toValue: scaleTo,
-      friction: 8,
-      tension: 220,
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
+    if (reducedMotion) {
+      opacity.value = 0.85;
+      return;
+    }
+    scale.value = withSpring(scaleTo, SPRINGS.snappy);
   };
 
   const handlePressOut = () => {
-    if (reducedMotion) return;
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 6,
-      tension: 180,
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
+    if (reducedMotion) {
+      opacity.value = 1;
+      return;
+    }
+    scale.value = withSpring(1, SPRINGS.snappy);
   };
 
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+    opacity: opacity.value,
+  }));
+
   const flatStyle = (StyleSheet.flatten(style) || {}) as Record<string, any>;
-  const outerKeys = new Set([
-    'flex',
-    'flexGrow',
-    'flexShrink',
-    'flexBasis',
-    'width',
-    'maxWidth',
-    'minWidth',
-    'alignSelf',
-    'margin',
-    'marginHorizontal',
-    'marginVertical',
-    'marginTop',
-    'marginBottom',
-    'marginLeft',
-    'marginRight',
-  ]);
   const pressableLayout: Record<string, any> = {};
   const innerStyle: Record<string, any> = {};
   for (const [k, v] of Object.entries(flatStyle)) {
     if (v === undefined) continue;
-    if (outerKeys.has(k)) {
+    if (OUTER_LAYOUT_KEYS.has(k)) {
       pressableLayout[k] = v;
     } else {
       innerStyle[k] = v;
     }
   }
+
+  if (Platform.OS === 'web' && !disabled) {
+    pressableLayout.cursor = 'pointer';
+  }
+
   const hasWidthConstraint =
     pressableLayout.flex !== undefined ||
     pressableLayout.flexGrow !== undefined ||
@@ -143,14 +170,14 @@ export const PressableScale: React.FC<{
       accessibilityLabel={accessibilityLabel}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={Object.keys(pressableLayout).length > 0 ? pressableLayout : undefined}
+      style={Object.keys(pressableLayout).length > 0 ? (pressableLayout as ViewStyle) : undefined}
     >
       <Animated.View
         style={[
           hasWidthConstraint ? { width: '100%' } : undefined,
           shouldGrowVertically ? { flexGrow: 1 } : undefined,
           innerStyle,
-          { transform: [{ scale }] },
+          animStyle,
         ]}
       >
         {children}
@@ -166,38 +193,29 @@ export const FadeSection: React.FC<{
   children: React.ReactNode;
 }> = ({ index = 0, style, children }) => {
   const reducedMotion = useReducedMotion();
-  const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
-  const translateY = useRef(new Animated.Value(reducedMotion ? 0 : 12)).current;
+  const opacity = useSharedValue(reducedMotion ? 1 : 0);
+  const translateY = useSharedValue(reducedMotion ? 0 : 12);
 
   useEffect(() => {
     if (reducedMotion) {
-      opacity.setValue(1);
-      translateY.setValue(0);
+      opacity.value = 1;
+      translateY.value = 0;
       return;
     }
-    const timer = setTimeout(() => {
-      Animated.parallel([
-        Animated.timing(opacity, {
-          toValue: 1,
-          duration: 320,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 320,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ]).start();
-    }, index * 45);
-
-    return () => clearTimeout(timer);
+    const delay = Math.min(index, 12) * STAGGER_MS;
+    opacity.value = withDelay(
+      delay,
+      withTiming(1, { duration: DURATIONS.base, easing: Easing.out(Easing.cubic) }),
+    );
+    translateY.value = withDelay(delay, withSpring(0, SPRINGS.gentle));
   }, [index, opacity, translateY, reducedMotion]);
 
-  return (
-    <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
-      {children}
-    </Animated.View>
-  );
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
+
+  return <Animated.View style={[style, animStyle]}>{children}</Animated.View>;
 };
 
 /** Corazón con latido continuo, feedback háptico doble ("lub-dub") y efecto de onda expansiva al tocar. */
@@ -209,87 +227,84 @@ export const HeartbeatButton: React.FC<{
 }> = ({ onPress, size = 64, label = 'Latido', disabled }) => {
   const { colors } = useTheme();
   const reducedMotion = useReducedMotion();
-  const pulse = useRef(new Animated.Value(1)).current;
-  const ringScale = useRef(new Animated.Value(1)).current;
-  const ringOpacity = useRef(new Animated.Value(0)).current;
+  const pulse = useSharedValue(1);
+  const ringScale = useSharedValue(1);
+  const ringOpacity = useSharedValue(0);
 
   useEffect(() => {
     if (reducedMotion) {
-      pulse.setValue(1);
+      cancelAnimation(pulse);
+      pulse.value = 1;
       return;
     }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1.08,
-          duration: 420,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 280,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(pulse, {
-          toValue: 1.05,
-          duration: 260,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 900,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ]),
+    pulse.value = withRepeat(
+      withSequence(
+        withTiming(1.08, { duration: 420, easing: Easing.out(Easing.quad) }),
+        withTiming(1, { duration: 280, easing: Easing.inOut(Easing.quad) }),
+        withTiming(1.05, { duration: 260, easing: Easing.out(Easing.quad) }),
+        withTiming(1, { duration: 900, easing: Easing.inOut(Easing.quad) }),
+      ),
+      -1,
+      false,
     );
-    loop.start();
-    return () => loop.stop();
+    return () => cancelAnimation(pulse);
   }, [pulse, reducedMotion]);
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pulse.value }],
+  }));
+
+  const ringStyle = useAnimatedStyle(() => ({
+    opacity: ringOpacity.value,
+    transform: [{ scale: ringScale.value }],
+  }));
 
   const handlePress = useCallback(() => {
     triggerHeartbeatHaptic();
     if (!reducedMotion) {
-      ringScale.setValue(1);
-      ringOpacity.setValue(0.45);
-      Animated.parallel([
-        Animated.timing(ringScale, {
-          toValue: 1.85,
-          duration: 600,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(ringOpacity, {
-          toValue: 0,
-          duration: 600,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ]).start();
+      ringScale.value = 1;
+      ringOpacity.value = 0.45;
+      ringScale.value = withTiming(1.85, { duration: 600, easing: Easing.out(Easing.cubic) });
+      ringOpacity.value = withTiming(0, { duration: 600, easing: Easing.out(Easing.cubic) });
     }
     onPress();
   }, [ringScale, ringOpacity, onPress, reducedMotion]);
 
   return (
     <View style={{ alignItems: 'center', gap: 6 }}>
-      <View style={{ width: size + 16, height: size + 16, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: size + 16,
+          height: size + 16,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
         <Animated.View
           pointerEvents="none"
-          style={{
-            position: 'absolute',
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            backgroundColor: colors.primary,
-            opacity: ringOpacity,
-            transform: [{ scale: ringScale }],
-          }}
+          style={[
+            {
+              position: 'absolute',
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              backgroundColor: colors.primary,
+            },
+            ringStyle,
+          ]}
         />
         <Pressable
           onPress={handlePress}
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel="Enviar latido"
-          style={{ minWidth: MIN_TOUCH, minHeight: MIN_TOUCH }}
+          style={{
+            minWidth: MIN_TOUCH,
+            minHeight: MIN_TOUCH,
+            cursor: Platform.OS === 'web' && !disabled ? ('pointer' as any) : undefined,
+          }}
         >
-          <Animated.View style={{ transform: [{ scale: pulse }] }}>
+          <Animated.View style={pulseStyle}>
             <LinearGradient
               colors={[colors.primary, colors.primaryDark]}
               start={{ x: 0, y: 0 }}
@@ -300,11 +315,8 @@ export const HeartbeatButton: React.FC<{
                 borderRadius: size / 2,
                 alignItems: 'center',
                 justifyContent: 'center',
-                shadowColor: colors.primary,
-                shadowOffset: { width: 0, height: 8 },
-                shadowOpacity: 0.4,
-                shadowRadius: 14,
-                elevation: 8,
+                boxShadow: `0px 8px 20px ${colors.accentSoft}`,
+                elevation: 4,
               }}
             >
               <Ionicons name="heart" size={size * 0.46} color={colors.primaryOn} />
@@ -313,7 +325,7 @@ export const HeartbeatButton: React.FC<{
         </Pressable>
       </View>
       <Text
-        style={[TYPE_SCALE.caption, { color: colors.primary, fontWeight: '800' }]}
+        style={[TYPE_SCALE.caption, { color: colors.primary, fontFamily: FONT_FAMILY.sansSemi }]}
         maxFontSizeMultiplier={1.2}
       >
         {label}
@@ -322,36 +334,41 @@ export const HeartbeatButton: React.FC<{
   );
 };
 
-/** Estado vacío ilustrado con ícono grande y texto amable. */
+/** Estado vacío ilustrado con ícono grande, texto editorial y acción opcional. */
 export const EmptyState: React.FC<{
   icon: string;
   title: string;
   message: string;
   compact?: boolean;
-}> = ({ icon, title, message, compact }) => {
+  action?: { label: string; onPress: () => void };
+}> = ({ icon, title, message, compact, action }) => {
   const { colors } = useTheme();
   const reducedMotion = useReducedMotion();
-  const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const opacity = useSharedValue(reducedMotion ? 1 : 0);
 
   useEffect(() => {
     if (reducedMotion) {
-      opacity.setValue(1);
+      opacity.value = 1;
       return;
     }
-    Animated.timing(opacity, {
-      toValue: 1,
-      duration: 380,
-      useNativeDriver: Platform.OS !== 'web',
-    }).start();
+    opacity.value = withTiming(1, { duration: DURATIONS.slow });
   }, [opacity, reducedMotion]);
 
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
   return (
-    <Animated.View style={[es.wrap, { opacity }, compact && { paddingVertical: SPACING.sm }]}>
+    <Animated.View style={[es.wrap, animStyle, compact && { paddingVertical: SPACING.sm }]}>
       <LinearGradient
-        colors={[colors.primaryLight, colors.surfaceAlt]}
-        style={[es.circle, compact && { width: 72, height: 72, borderRadius: 36 }]}
+        colors={[colors.accentSoft, colors.surfaceAlt]}
+        style={[
+          es.circle,
+          { borderWidth: 1, borderColor: colors.hairline },
+          compact && { width: 72, height: 72, borderRadius: 36 },
+        ]}
       >
-        <Ionicons name={icon} size={compact ? 30 : 40} color={colors.primary} />
+        <Ionicons name={icon} size={compact ? 28 : 36} color={colors.primary} />
       </LinearGradient>
       <Text
         style={[TYPE_SCALE.subtitle, { color: colors.text, textAlign: 'center' }]}
@@ -360,18 +377,41 @@ export const EmptyState: React.FC<{
         {title}
       </Text>
       <Text
-        style={[TYPE_SCALE.body, { color: colors.textSecondary, textAlign: 'center', maxWidth: 280 }]}
+        style={[
+          TYPE_SCALE.body,
+          { color: colors.textSecondary, textAlign: 'center', maxWidth: 280 },
+        ]}
         maxFontSizeMultiplier={1.25}
       >
         {message}
       </Text>
+      {action ? (
+        <PrimaryButton
+          label={action.label}
+          onPress={action.onPress}
+          size="sm"
+          style={{ marginTop: SPACE[2] }}
+        />
+      ) : null}
     </Animated.View>
   );
 };
 
 const es = StyleSheet.create({
-  wrap: { alignItems: 'center', justifyContent: 'center', gap: SPACING.xs, paddingVertical: SPACING.md },
-  circle: { width: 96, height: 96, borderRadius: 48, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  wrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE[2],
+    paddingVertical: SPACING.md,
+  },
+  circle: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACE[1],
+  },
 });
 
 /** Avatar circular reutilizable con soporte para foto o inicial estilizada. */
@@ -430,7 +470,7 @@ export const AvatarCircle: React.FC<AvatarCircleProps> = ({
           style={{
             color: textColor,
             fontSize: fontSize ?? Math.round(size * 0.42),
-            fontWeight: '800',
+            fontFamily: FONT_FAMILY.sansBold,
           }}
         >
           {initial}
@@ -440,44 +480,69 @@ export const AvatarCircle: React.FC<AvatarCircleProps> = ({
   );
 };
 
-/** Tarjeta base del Design System con tokens dinámicos de superficie, borde y elevación. */
+/** Tarjeta base del Design System "Velada" con hairline, tono opcional y elevación cálida. */
 export const SurfaceCard: React.FC<{
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   padded?: boolean;
   elevated?: boolean;
-}> = ({ children, style, padded = true, elevated = true }) => {
+  onPress?: () => void;
+  tone?: 'default' | 'accent' | 'sunken';
+}> = ({ children, style, padded = true, elevated = true, onPress, tone = 'default' }) => {
   const { colors } = useTheme();
-  return (
-    <View
-      style={[
-        kitStyles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          shadowColor: colors.shadow,
-        },
-        padded && kitStyles.cardPadded,
-        elevated && kitStyles.cardElevated,
-        style,
-      ]}
-    >
-      {children}
-    </View>
-  );
+
+  const backgroundColor =
+    tone === 'accent'
+      ? colors.accentSoft
+      : tone === 'sunken'
+        ? colors.surfaceAlt
+        : colors.surface;
+
+  const borderColor = tone === 'accent' ? `${colors.primary}28` : colors.hairline;
+
+  const cardStyle: StyleProp<ViewStyle> = [
+    kitStyles.card,
+    {
+      backgroundColor,
+      borderColor,
+    },
+    padded && kitStyles.cardPadded,
+    elevated && tone !== 'sunken' && elevation(1, colors),
+    style,
+  ];
+
+  if (onPress) {
+    return (
+      <PressableScale onPress={onPress} haptic style={cardStyle}>
+        {children}
+      </PressableScale>
+    );
+  }
+
+  return <View style={cardStyle}>{children}</View>;
 };
 
-/** Encabezado de sección consistente con tipografía serif y acción derecha opcional. */
+/** Encabezado de sección consistente con eyebrow opcional, tipografía Fraunces y acción derecha. */
 export const SectionHeader: React.FC<{
   title: string;
   subtitle?: string;
+  eyebrow?: string;
   rightSlot?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
-}> = ({ title, subtitle, rightSlot, style }) => {
+}> = ({ title, subtitle, eyebrow, rightSlot, style }) => {
   const { colors } = useTheme();
   return (
     <View style={[kitStyles.sectionRow, style]}>
       <View style={kitStyles.sectionTextCol}>
+        {eyebrow ? (
+          <Text
+            style={[TYPE_SCALE.overline, { color: colors.primary, marginBottom: 2 }]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.15}
+          >
+            {eyebrow}
+          </Text>
+        ) : null}
         <Text
           style={[TYPE_SCALE.subtitle, { color: colors.text }]}
           numberOfLines={1}
@@ -500,12 +565,13 @@ export const SectionHeader: React.FC<{
   );
 };
 
-/** Botón principal reutilizable del Design System con variantes, estado de carga y feedback háptico. */
+/** Botón principal reutilizable con tamaños, gradiente cálido y feedback háptico. */
 export const PrimaryButton: React.FC<{
   label: string;
   onPress: () => void;
   icon?: string;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
   loading?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -515,6 +581,7 @@ export const PrimaryButton: React.FC<{
   onPress,
   icon,
   variant = 'primary',
+  size = 'md',
   loading = false,
   disabled = false,
   style,
@@ -523,14 +590,16 @@ export const PrimaryButton: React.FC<{
   const { colors } = useTheme();
   const isDisabled = disabled || loading;
 
+  const minHeight = size === 'sm' ? 40 : size === 'lg' ? 56 : 48;
+  const paddingHorizontal = size === 'sm' ? SPACE[3] : size === 'lg' ? SPACE[6] : SPACE[4];
+  const fontSize = size === 'sm' ? 13 : size === 'lg' ? 16 : 14;
+
   const bg =
-    variant === 'primary'
-      ? colors.primary
-      : variant === 'danger'
-        ? colors.danger
-        : variant === 'secondary'
-          ? colors.surfaceAlt
-          : 'transparent';
+    variant === 'danger'
+      ? colors.danger
+      : variant === 'secondary'
+        ? colors.surfaceAlt
+        : 'transparent';
 
   const fg =
     variant === 'primary' || variant === 'danger'
@@ -539,55 +608,88 @@ export const PrimaryButton: React.FC<{
         ? colors.text
         : colors.primary;
 
-  const borderColor = variant === 'secondary' ? colors.border : 'transparent';
+  const content = loading ? (
+    <ActivityIndicator size="small" color={fg} />
+  ) : (
+    <>
+      {icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
+      <Text
+        style={[
+          kitStyles.buttonLabel,
+          { color: fg, fontSize, fontFamily: FONT_FAMILY.sansSemi },
+        ]}
+        maxFontSizeMultiplier={1.2}
+      >
+        {label}
+      </Text>
+    </>
+  );
+
+  if (variant === 'primary') {
+    return (
+      <PressableScale
+        onPress={onPress}
+        disabled={isDisabled}
+        haptic
+        hitSlop={size === 'sm' ? 4 : undefined}
+        accessibilityLabel={accessibilityLabel ?? label}
+        style={[
+          {
+            borderRadius: RADII.md,
+            overflow: 'hidden',
+            opacity: isDisabled ? 0.55 : 1,
+          },
+          !isDisabled && elevation(1, colors),
+          style,
+        ]}
+      >
+        <LinearGradient
+          colors={[colors.primary, colors.primaryDark]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[
+            kitStyles.buttonBase,
+            { minHeight, paddingHorizontal, borderRadius: RADII.md },
+          ]}
+        >
+          {content}
+        </LinearGradient>
+      </PressableScale>
+    );
+  }
 
   return (
     <PressableScale
       onPress={onPress}
       disabled={isDisabled}
       haptic
+      hitSlop={size === 'sm' ? 4 : undefined}
       accessibilityLabel={accessibilityLabel ?? label}
       style={[
         kitStyles.buttonBase,
         {
+          minHeight,
+          paddingHorizontal,
           backgroundColor: bg,
-          borderColor,
+          borderColor: variant === 'secondary' ? colors.hairline : 'transparent',
           borderWidth: variant === 'secondary' ? 1 : 0,
-          opacity: isDisabled ? 0.6 : 1,
+          opacity: isDisabled ? 0.55 : 1,
         },
         style,
       ]}
     >
-      {loading ? (
-        <ActivityIndicator size="small" color={fg} />
-      ) : (
-        <>
-          {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
-          <Text
-            style={[kitStyles.buttonLabel, { color: fg }]}
-            maxFontSizeMultiplier={1.2}
-          >
-            {label}
-          </Text>
-        </>
-      )}
+      {content}
     </PressableScale>
   );
 };
 
 const kitStyles = StyleSheet.create({
   card: {
-    borderRadius: RADII.md,
+    borderRadius: 20,
     borderWidth: 1,
   },
   cardPadded: {
     padding: SPACING.sm,
-  },
-  cardElevated: {
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
   },
   sectionRow: {
     flexDirection: 'row',
@@ -602,18 +704,18 @@ const kitStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 7,
     minHeight: MIN_TOUCH,
     paddingHorizontal: SPACING.sm,
     borderRadius: RADII.md,
   },
   buttonLabel: {
     fontSize: 14,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.sansSemi,
   },
 });
 
-/** Bloque skeleton con pulso suave que reemplaza spinners genéricos respetando Reduce Motion. */
+/** Bloque skeleton con shimmer suave que reemplaza spinners genéricos respetando Reduce Motion. */
 export const SkeletonBlock: React.FC<{
   width?: number | `${number}%`;
   height: number;
@@ -622,44 +724,65 @@ export const SkeletonBlock: React.FC<{
 }> = ({ width = '100%', height, borderRadius = 12, style }) => {
   const { colors } = useTheme();
   const reducedMotion = useReducedMotion();
-  const pulse = useRef(new Animated.Value(0.45)).current;
+  const translateX = useSharedValue(-180);
+  const [layoutW, setLayoutW] = useState(240);
 
   useEffect(() => {
     if (reducedMotion) {
-      pulse.setValue(0.65);
+      cancelAnimation(translateX);
       return;
     }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 0.9,
-          duration: 750,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-        Animated.timing(pulse, {
-          toValue: 0.4,
-          duration: 750,
-          useNativeDriver: Platform.OS !== 'web',
-        }),
-      ])
+    translateX.value = -Math.max(layoutW, 180);
+    translateX.value = withRepeat(
+      withTiming(Math.max(layoutW, 180), {
+        duration: 1300,
+        easing: Easing.inOut(Easing.ease),
+      }),
+      -1,
+      false,
     );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse, reducedMotion]);
+    return () => cancelAnimation(translateX);
+  }, [translateX, reducedMotion, layoutW]);
+
+  const shimmerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
 
   return (
-    <Animated.View
+    <View
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - layoutW) > 12) setLayoutW(w);
+      }}
       style={[
         {
           width,
           height,
           borderRadius,
           backgroundColor: colors.surfaceAlt,
-          opacity: pulse,
+          overflow: 'hidden',
         },
         style,
       ]}
-    />
+    >
+      {!reducedMotion ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, shimmerStyle]}
+        >
+          <LinearGradient
+            colors={[
+              'transparent',
+              colors.isDark ? 'rgba(255, 245, 235, 0.08)' : 'rgba(255, 255, 255, 0.65)',
+              'transparent',
+            ]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={{ flex: 1 }}
+          />
+        </Animated.View>
+      ) : null}
+    </View>
   );
 };
 

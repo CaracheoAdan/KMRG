@@ -1,20 +1,17 @@
-import React, { useRef } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import React from 'react';
+import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
+import { BottomSheet } from '../ui/BottomSheet';
+import { PressableScale, PrimaryButton } from '../ui/Kit';
 import { DatePickerModal } from '../DatePickerModal';
 import { formatDisplayDate } from '../../services/StorageService';
-import type { ThemePalette } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  type ThemePalette,
+} from '../../theme/designSystem';
 import type { Milestone } from '../../types';
 
 export interface MilestoneEditorModalProps {
@@ -55,160 +52,171 @@ export const MilestoneEditorModal: React.FC<MilestoneEditorModalProps> = React.m
     primaryColor,
     styles,
   }) => {
-    const milestoneScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-
     return (
-      <Modal
+      <BottomSheet
         visible={visible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={onClose}
+        onClose={onClose}
+        title={editingMilestone ? 'Editar Recuerdo' : 'Nuevo Recuerdo'}
+        subtitle="Se sincronizará en ambos teléfonos"
+        icon="camera-outline"
+        maxHeightRatio={0.92}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
+        <PressableScale
+          onPress={onPickImage}
+          haptic
+          style={[
+            styles.imagePickerBox,
+            {
+              backgroundColor: colors.accentSoft,
+              borderColor: selectedImageUri ? colors.hairline : `${primaryColor}45`,
+            },
+            selectedImageUri ? styles.imagePickerBoxFilled : null,
+          ]}
         >
-          <View style={[styles.modalContent, { maxHeight: '90%' }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>
-                  {editingMilestone ? 'Editar Recuerdo' : 'Nuevo Recuerdo'}
-                </Text>
-                <Text style={styles.modalSubtitle}>Se sincronizará en ambos teléfonos</Text>
+          {selectedImageUri ? (
+            <View style={styles.imagePreviewContainer}>
+              <Image source={{ uri: selectedImageUri }} style={styles.pickedImage} />
+              <View style={styles.changeImageBadge}>
+                <Ionicons name="camera" size={14} color="#ffffff" />
+                <Text style={styles.changeImageText}>Cambiar foto</Text>
               </View>
-              <TouchableOpacity
-                onPress={onClose}
-                style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceAlt }]}
-              >
-                <Ionicons name="close" size={20} color={colors.textMuted} />
-              </TouchableOpacity>
             </View>
-
-            <ScrollView
-              ref={milestoneScrollRef}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 12 }}
-            >
-              <TouchableOpacity
-                onPress={onPickImage}
-                style={[
-                  styles.imagePickerBox,
-                  selectedImageUri ? styles.imagePickerBoxFilled : null,
-                ]}
-                activeOpacity={0.8}
+          ) : (
+            <View style={styles.emptyPickerContent}>
+              <View
+                style={[styles.pickerIconCircle, { backgroundColor: colors.surface }]}
               >
-                {selectedImageUri ? (
-                  <View style={styles.imagePreviewContainer}>
-                    <Image source={{ uri: selectedImageUri }} style={styles.pickedImage} />
-                    <View style={styles.changeImageBadge}>
-                      <Ionicons name="camera" size={14} color="#ffffff" />
-                      <Text style={styles.changeImageText}>Cambiar foto</Text>
-                    </View>
-                  </View>
-                ) : (
-                  <View style={styles.emptyPickerContent}>
-                    <View
-                      style={[styles.pickerIconCircle, { backgroundColor: `${primaryColor}18` }]}
-                    >
-                      <Ionicons name="image-outline" size={28} color={primaryColor} />
-                    </View>
-                    <Text style={styles.pickerTitle}>Toca para elegir una foto</Text>
-                    <Text style={styles.pickerSubtitle}>De tu galería de fotos</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Título del momento</Text>
-                <TextInput
-                  value={newTitle}
-                  onChangeText={setNewTitle}
-                  onFocus={() =>
-                    setTimeout(
-                      () => milestoneScrollRef.current?.scrollToEnd({ animated: true }),
-                      180,
-                    )
-                  }
-                  placeholder="Ej. Nuestro primer aniversario juntos"
-                  placeholderTextColor={colors.textMuted}
-                  style={styles.textInput}
-                />
+                <Ionicons name="image-outline" size={26} color={primaryColor} />
               </View>
+              <Text style={[styles.pickerTitle, { color: primaryColor }]}>
+                Toca para elegir una foto
+              </Text>
+              <Text style={[styles.pickerSubtitle, { color: colors.textMuted }]}>
+                De tu galería de fotos
+              </Text>
+            </View>
+          )}
+        </PressableScale>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Fecha del recuerdo</Text>
-                <TouchableOpacity
-                  onPress={() => setShowDatePicker(true)}
-                  style={styles.datePickerInputButton}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.datePickerInputLeft}>
-                    <View
-                      style={[
-                        styles.datePickerIconCircle,
-                        { backgroundColor: `${primaryColor}18` },
-                      ]}
-                    >
-                      <Ionicons name="calendar" size={18} color={primaryColor} />
-                    </View>
-                    <View>
-                      <Text style={styles.datePickerSelectedText}>
-                        {formatDisplayDate(newDate, {
-                          weekday: 'short',
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
-                      </Text>
-                      <Text style={styles.datePickerHint}>Toca para cambiar de fecha</Text>
-                    </View>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-                </TouchableOpacity>
+        <View style={localStyles.inputGroup}>
+          <Text style={[TYPE_SCALE.caption, { color: colors.textSecondary }]}>
+            Título del momento
+          </Text>
+          <TextInput
+            value={newTitle}
+            onChangeText={setNewTitle}
+            placeholder="Ej. Nuestro primer aniversario juntos"
+            placeholderTextColor={colors.textMuted}
+            style={[
+              localStyles.textInput,
+              {
+                backgroundColor: colors.surfaceAlt,
+                borderColor: colors.hairline,
+                color: colors.text,
+              },
+            ]}
+          />
+        </View>
+
+        <View style={localStyles.inputGroup}>
+          <Text style={[TYPE_SCALE.caption, { color: colors.textSecondary }]}>
+            Fecha del recuerdo
+          </Text>
+          <PressableScale
+            onPress={() => setShowDatePicker(true)}
+            haptic
+            style={[
+              localStyles.datePickerBtn,
+              {
+                backgroundColor: colors.surfaceAlt,
+                borderColor: colors.hairline,
+              },
+            ]}
+          >
+            <View style={styles.datePickerInputLeft}>
+              <View
+                style={[
+                  styles.datePickerIconCircle,
+                  { backgroundColor: colors.accentSoft },
+                ]}
+              >
+                <Ionicons name="calendar" size={18} color={primaryColor} />
               </View>
-
-              <DatePickerModal
-                visible={showDatePicker}
-                value={newDate}
-                onSelect={(selected) => setNewDate(selected)}
-                onClose={() => setShowDatePicker(false)}
-                title="Fecha del recuerdo"
-              />
-
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={styles.modalCancelBtn}
-                  disabled={isSaving}
-                >
-                  <Text style={styles.modalCancelText}>Cancelar</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={onSave}
-                  style={[
-                    styles.modalSubmitBtn,
-                    { backgroundColor: primaryColor },
-                    isSaving && { opacity: 0.7 },
-                  ]}
-                  disabled={isSaving}
-                >
-                  {isSaving ? (
-                    <ActivityIndicator size="small" color="#ffffff" />
-                  ) : (
-                    <>
-                      <Ionicons name="heart" size={16} color="#ffffff" />
-                      <Text style={styles.modalSubmitText}>
-                        {editingMilestone ? 'Guardar cambios' : 'Guardar recuerdo'}
-                      </Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+              <View>
+                <Text style={[styles.datePickerSelectedText, { color: colors.text }]}>
+                  {formatDisplayDate(newDate, {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </Text>
+                <Text style={[styles.datePickerHint, { color: colors.textMuted }]}>
+                  Toca para cambiar de fecha
+                </Text>
               </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </PressableScale>
+        </View>
+
+        <DatePickerModal
+          visible={showDatePicker}
+          value={newDate}
+          onSelect={(selected) => setNewDate(selected)}
+          onClose={() => setShowDatePicker(false)}
+          title="Fecha del recuerdo"
+        />
+
+        <View style={localStyles.actionsRow}>
+          <PrimaryButton
+            variant="secondary"
+            label="Cancelar"
+            onPress={onClose}
+            disabled={isSaving}
+            style={{ flex: 1 }}
+          />
+          <PrimaryButton
+            variant="primary"
+            icon="heart"
+            label={editingMilestone ? 'Guardar cambios' : 'Guardar recuerdo'}
+            onPress={onSave}
+            loading={isSaving}
+            style={{ flex: 2 }}
+          />
+        </View>
+      </BottomSheet>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  inputGroup: {
+    gap: SPACE[1],
+  },
+  textInput: {
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: 12,
+    fontSize: 15,
+    fontFamily: FONT_FAMILY.sans,
+    minHeight: 46,
+  },
+  datePickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: 10,
+    minHeight: 54,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[3],
+    marginTop: SPACE[2],
+  },
+});

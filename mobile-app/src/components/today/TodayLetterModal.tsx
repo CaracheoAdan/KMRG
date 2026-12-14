@@ -1,18 +1,16 @@
-import React, { useRef } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  Vibration,
-  View,
-} from 'react-native';
+import React from 'react';
+import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
-import type { ThemePalette } from '../../theme/designSystem';
+import { BottomSheet } from '../ui/BottomSheet';
+import { PressableScale, PrimaryButton } from '../ui/Kit';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  type ThemePalette,
+} from '../../theme/designSystem';
+import { triggerSelection, triggerSoftSuccess } from '../../utils/haptics';
 import type { LetterExtraData, Message } from '../../types';
 
 export interface TodayLetterModalProps {
@@ -40,7 +38,6 @@ export const TodayLetterModal: React.FC<TodayLetterModalProps> = React.memo(
     onClose,
     colors,
     primaryColor,
-    styles,
     message,
     parsedText,
     parsedPhotoUrl,
@@ -51,163 +48,198 @@ export const TodayLetterModal: React.FC<TodayLetterModalProps> = React.memo(
     setLetterReplyDraft,
     onSaveReactionOrReply,
   }) => {
-    const letterScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-
     return (
-      <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, { maxHeight: '88%' }]}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Carta del Día 💌</Text>
-                <Text style={styles.modalSubtitle}>
-                  Escrita con amor por {message?.sender === 'Karla' ? 'Karlita' : 'Javier'}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <Ionicons name="close" size={20} color="#64748b" />
-              </TouchableOpacity>
-            </View>
+      <BottomSheet
+        visible={visible}
+        onClose={onClose}
+        title="Carta del Día"
+        subtitle={`Escrita con amor por ${message?.sender === 'Karla' ? 'Karlita' : 'Javier'}`}
+        icon="mail-open"
+        maxHeightRatio={0.88}
+      >
+        <View style={localStyles.letterPaper}>
+          <Text
+            style={[
+              localStyles.fullLetterText,
+              { color: colors.text, fontFamily: FONT_FAMILY.displaySemi },
+            ]}
+          >
+            “{parsedText}”
+          </Text>
 
-            <ScrollView
-              ref={letterScrollRef}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: 16 }}
+          {parsedPhotoUrl ? (
+            <View
+              style={[
+                localStyles.photoWrap,
+                { borderColor: colors.hairline },
+              ]}
             >
-              <Text style={styles.fullLetterText}>“{parsedText}”</Text>
+              <Image
+                source={{ uri: parsedPhotoUrl }}
+                style={[localStyles.photo, { backgroundColor: colors.surfaceAlt }]}
+                resizeMode="cover"
+              />
+            </View>
+          ) : null}
+        </View>
 
-              {parsedPhotoUrl && (
-                <View
-                  style={{
-                    marginTop: 12,
-                    marginBottom: 8,
-                    borderRadius: 16,
-                    overflow: 'hidden',
-                    borderWidth: 1.5,
-                    borderColor: colors.border,
+        {/* Barra de Reacciones Rápidas a la Carta */}
+        <View style={[localStyles.reactionSection, { borderTopColor: colors.hairline }]}>
+          <Text style={[TYPE_SCALE.caption, { color: colors.textSecondary }]}>
+            Deja una reacción en esta carta
+          </Text>
+          <View style={localStyles.reactionRow}>
+            {REACTION_EMOJIS.map((emoji) => {
+              const isSelected =
+                (letterReactionDraft ?? currentLetterExtra?.reaction) === emoji;
+              return (
+                <PressableScale
+                  key={emoji}
+                  onPress={() => {
+                    triggerSelection();
+                    setLetterReactionDraft(emoji);
                   }}
+                  style={[
+                    localStyles.reactionBtn,
+                    {
+                      backgroundColor: isSelected ? colors.accentSoft : colors.surfaceAlt,
+                      borderColor: isSelected ? primaryColor : colors.hairline,
+                    },
+                  ]}
+                  accessibilityLabel={`Reaccionar con ${emoji}`}
                 >
-                  <Image
-                    source={{ uri: parsedPhotoUrl }}
-                    style={{ width: '100%', height: 210, backgroundColor: colors.surfaceAlt }}
-                    resizeMode="cover"
-                  />
-                </View>
-              )}
-
-              {/* Barra de Reacciones Rápidas a la Carta */}
-              <View
-                style={{
-                  marginTop: 14,
-                  paddingTop: 12,
-                  borderTopWidth: 1,
-                  borderTopColor: colors.border,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    color: colors.textSecondary,
-                    marginBottom: 8,
-                  }}
-                >
-                  Deja una reacción en esta carta:
-                </Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
-                  {REACTION_EMOJIS.map((emoji) => {
-                    const isSelected = (letterReactionDraft ?? currentLetterExtra?.reaction) === emoji;
-                    return (
-                      <TouchableOpacity
-                        key={emoji}
-                        onPress={() => {
-                          setLetterReactionDraft(emoji);
-                          if (Platform.OS !== 'web') Vibration.vibrate(15);
-                        }}
-                        style={{
-                          flex: 1,
-                          paddingVertical: 8,
-                          borderRadius: 12,
-                          alignItems: 'center',
-                          backgroundColor: isSelected ? `${primaryColor}22` : colors.surfaceAlt,
-                          borderWidth: 1.5,
-                          borderColor: isSelected ? primaryColor : colors.border,
-                        }}
-                        activeOpacity={0.75}
-                      >
-                        <Text style={{ fontSize: 19 }}>{emoji}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Nota de agradecimiento pegada a la carta */}
-              <View
-                style={{
-                  marginTop: 14,
-                  backgroundColor: '#fffbeb',
-                  padding: 12,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: '#fde68a',
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                  <Ionicons name="bookmark" size={14} color="#d97706" />
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#92400e' }}>
-                    Nota de agradecimiento pegada a esta carta
-                  </Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <TextInput
-                    value={letterReplyDraft}
-                    onChangeText={setLetterReplyDraft}
-                    onFocus={() =>
-                      setTimeout(() => letterScrollRef.current?.scrollToEnd({ animated: true }), 180)
-                    }
-                    placeholder="Escribe una pequeña nota de agradecimiento..."
-                    placeholderTextColor="#b4530988"
-                    style={{
-                      flex: 1,
-                      backgroundColor: '#ffffff',
-                      borderRadius: 10,
-                      paddingHorizontal: 10,
-                      paddingVertical: 8,
-                      fontSize: 12.5,
-                      color: '#78350f',
-                      borderWidth: 1,
-                      borderColor: '#fcd34d',
-                    }}
-                    maxLength={160}
-                  />
-                  <TouchableOpacity
-                    onPress={async () => {
-                      const finalReaction = letterReactionDraft || currentLetterExtra?.reaction;
-                      await onSaveReactionOrReply(finalReaction || undefined, letterReplyDraft);
-                      onClose();
-                      if (Platform.OS !== 'web') Vibration.vibrate(25);
-                    }}
-                    style={{
-                      backgroundColor: primaryColor,
-                      paddingHorizontal: 14,
-                      paddingVertical: 9,
-                      borderRadius: 10,
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 12 }}>Pegar</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </ScrollView>
+                  <Text style={localStyles.reactionEmoji}>{emoji}</Text>
+                </PressableScale>
+              );
+            })}
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        </View>
+
+        {/* Nota de agradecimiento pegada a la carta */}
+        <View
+          style={[
+            localStyles.noteBox,
+            {
+              backgroundColor: colors.isDark
+                ? 'rgba(217, 137, 91, 0.14)'
+                : '#FDF4E7',
+              borderColor: colors.isDark
+                ? 'rgba(217, 137, 91, 0.3)'
+                : 'rgba(217, 137, 91, 0.28)',
+            },
+          ]}
+        >
+          <View style={localStyles.noteHeader}>
+            <Ionicons name="bookmark" size={14} color={colors.warning} />
+            <Text
+              style={[
+                TYPE_SCALE.caption,
+                { color: colors.warning, fontFamily: FONT_FAMILY.sansSemi },
+              ]}
+            >
+              Nota de agradecimiento pegada a esta carta
+            </Text>
+          </View>
+          <View style={localStyles.noteInputRow}>
+            <TextInput
+              value={letterReplyDraft}
+              onChangeText={setLetterReplyDraft}
+              placeholder="Escribe una pequeña nota..."
+              placeholderTextColor={colors.textMuted}
+              style={[
+                localStyles.noteInput,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.hairline,
+                  color: colors.text,
+                },
+              ]}
+              maxLength={160}
+            />
+            <PrimaryButton
+              label="Pegar"
+              size="sm"
+              onPress={async () => {
+                const finalReaction =
+                  letterReactionDraft || currentLetterExtra?.reaction;
+                await onSaveReactionOrReply(
+                  finalReaction || undefined,
+                  letterReplyDraft,
+                );
+                triggerSoftSuccess();
+                onClose();
+              }}
+            />
+          </View>
+        </View>
+      </BottomSheet>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  letterPaper: {
+    gap: SPACE[3],
+  },
+  fullLetterText: {
+    fontSize: 19,
+    lineHeight: 28,
+    letterSpacing: -0.2,
+  },
+  photoWrap: {
+    borderRadius: RADII.md,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  photo: {
+    width: '100%',
+    height: 210,
+  },
+  reactionSection: {
+    paddingTop: SPACE[3],
+    borderTopWidth: 1,
+    gap: SPACE[2],
+  },
+  reactionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: SPACE[2],
+  },
+  reactionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADII.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  reactionEmoji: {
+    fontSize: 19,
+  },
+  noteBox: {
+    padding: SPACE[3],
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    gap: SPACE[2],
+  },
+  noteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  noteInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[2],
+  },
+  noteInput: {
+    flex: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: 10,
+    fontSize: 13,
+    fontFamily: FONT_FAMILY.sans,
+    borderWidth: 1,
+    minHeight: 44,
+  },
+});

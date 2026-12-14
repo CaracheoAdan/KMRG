@@ -1,21 +1,18 @@
-import React, { useRef } from 'react';
-import {
-  Animated,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  ScrollView,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  Vibration,
-  View,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Animated, Image, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
-import { PressableScale } from '../ui/Kit';
+import { BottomSheet } from '../ui/BottomSheet';
+import { Celebration } from '../ui/Celebration';
+import { PressableScale, PrimaryButton } from '../ui/Kit';
 import { formatDisplayDate, parseLetterContentAndPhoto } from '../../services/StorageService';
-import { FONTS, type ThemePalette } from '../../theme/designSystem';
+import {
+  FONT_FAMILY,
+  RADII,
+  SPACE,
+  TYPE_SCALE,
+  type ThemePalette,
+} from '../../theme/designSystem';
+import { triggerSelection, triggerSoftSuccess } from '../../utils/haptics';
 import type { HomeState, Message } from '../../types';
 
 export interface MemoryLetterModalProps {
@@ -40,11 +37,9 @@ export const MemoryLetterModal: React.FC<MemoryLetterModalProps> = React.memo(
   ({
     selectedLetter,
     onClose,
-    letterAnim,
     homeState,
     colors,
     primaryColor,
-    styles,
     resolveLetterPersonName,
     selectedReactionDraft,
     setSelectedReactionDraft,
@@ -52,222 +47,212 @@ export const MemoryLetterModal: React.FC<MemoryLetterModalProps> = React.memo(
     setLetterReplyInput,
     onSaveReaction,
   }) => {
-    const selectedLetterScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+    const [openCelebration, setOpenCelebration] = useState(0);
+    const accent = selectedLetter?.theme_color || primaryColor;
+
+    useEffect(() => {
+      if (selectedLetter) {
+        setOpenCelebration((c) => c + 1);
+      }
+    }, [selectedLetter]);
+
+    const extra = selectedLetter ? homeState.letterExtras?.[selectedLetter.id] : undefined;
+    const parsed = parseLetterContentAndPhoto(selectedLetter?.content, extra?.photoUrl);
 
     return (
-      <Modal
+      <BottomSheet
         visible={Boolean(selectedLetter)}
-        transparent
-        animationType="fade"
-        onRequestClose={onClose}
+        onClose={onClose}
+        title={
+          selectedLetter
+            ? `Carta del ${formatDisplayDate(selectedLetter.scheduled_date)}`
+            : 'Carta'
+        }
+        subtitle={`Para ${resolveLetterPersonName(selectedLetter?.recipient)} · Con amor, ${resolveLetterPersonName(selectedLetter?.sender)}`}
+        icon="mail-open"
+        maxHeightRatio={0.88}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.letterModalOverlay}
-        >
-          <Animated.View
+        <View style={localStyles.wrap}>
+          <Celebration trigger={openCelebration} colors={[accent, '#D9895B', '#6E8B74']} />
+
+          <View
             style={[
-              styles.letterPaperCard,
+              localStyles.paperCard,
               {
                 backgroundColor: colors.paper,
-                borderColor: colors.border,
-                transform: [
-                  {
-                    scale: letterAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.85, 1],
-                    }),
-                  },
-                  {
-                    translateY: letterAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [40, 0],
-                    }),
-                  },
-                ],
+                borderColor: colors.hairline,
+                borderLeftColor: accent,
               },
             ]}
           >
-            <View
+            <Text
               style={[
-                styles.letterModalHeaderFlap,
-                { backgroundColor: selectedLetter?.theme_color || primaryColor },
+                localStyles.letterFullContent,
+                { color: colors.text, fontFamily: FONT_FAMILY.displaySemi },
               ]}
             >
-              <Ionicons name="mail-open" size={16} color="#ffffff" />
-              <Text style={styles.letterModalFlapText}>
-                Carta del {selectedLetter ? formatDisplayDate(selectedLetter.scheduled_date) : ''}
+              “{parsed.text}”
+            </Text>
+
+            {parsed.photoUrl ? (
+              <View style={[localStyles.photoWrap, { borderColor: colors.hairline }]}>
+                <Image
+                  source={{ uri: parsed.photoUrl }}
+                  style={[localStyles.photo, { backgroundColor: colors.surfaceAlt }]}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View style={[localStyles.reactionSection, { borderTopColor: colors.hairline }]}>
+            <Text style={[TYPE_SCALE.caption, { color: colors.textSecondary }]}>
+              Reacción a este recuerdo
+            </Text>
+            <View style={localStyles.reactionRow}>
+              {REACTION_EMOJIS.map((emoji) => {
+                const active = (selectedReactionDraft ?? extra?.reaction) === emoji;
+                return (
+                  <PressableScale
+                    key={emoji}
+                    onPress={() => {
+                      triggerSelection();
+                      setSelectedReactionDraft(emoji);
+                    }}
+                    style={[
+                      localStyles.reactionBtn,
+                      {
+                        backgroundColor: active ? colors.accentSoft : colors.surfaceAlt,
+                        borderColor: active ? primaryColor : colors.hairline,
+                      },
+                    ]}
+                  >
+                    <Text style={localStyles.reactionEmoji}>{emoji}</Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+
+            <View style={localStyles.replyRow}>
+              <TextInput
+                value={letterReplyInput}
+                onChangeText={setLetterReplyInput}
+                placeholder="Pegar nota de agradecimiento..."
+                placeholderTextColor={colors.textMuted}
+                style={[
+                  localStyles.replyInput,
+                  {
+                    backgroundColor: colors.surfaceAlt,
+                    borderColor: colors.hairline,
+                    color: colors.text,
+                  },
+                ]}
+                maxLength={160}
+              />
+              <PrimaryButton
+                label="Pegar"
+                size="sm"
+                onPress={async () => {
+                  const finalReaction = selectedReactionDraft || extra?.reaction;
+                  await onSaveReaction(finalReaction || undefined, letterReplyInput);
+                  triggerSoftSuccess();
+                  onClose();
+                }}
+              />
+            </View>
+          </View>
+
+          <View style={localStyles.footerRow}>
+            <View style={localStyles.authorBadge}>
+              <Ionicons name="heart" size={13} color={accent} />
+              <Text style={[TYPE_SCALE.caption, { color: colors.textMuted }]}>
+                Con amor, {resolveLetterPersonName(selectedLetter?.sender)}
               </Text>
             </View>
-
-            <View style={styles.letterModalBody}>
-              <View style={styles.letterHeaderDecor}>
-                <Ionicons
-                  name="heart"
-                  size={16}
-                  color={selectedLetter?.theme_color || primaryColor}
-                />
-                <Text style={[styles.letterRecipientText, { color: colors.textSecondary }]}>
-                  Para {resolveLetterPersonName(selectedLetter?.recipient)}
-                </Text>
-              </View>
-
-              <ScrollView
-                ref={selectedLetterScrollRef}
-                style={styles.letterScrollArea}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {(() => {
-                  const extra = selectedLetter
-                    ? homeState.letterExtras?.[selectedLetter.id]
-                    : undefined;
-                  const parsed = parseLetterContentAndPhoto(
-                    selectedLetter?.content,
-                    extra?.photoUrl,
-                  );
-                  return (
-                    <>
-                      <Text
-                        style={[
-                          styles.letterFullContent,
-                          { color: colors.text, fontFamily: FONTS.serif },
-                        ]}
-                      >
-                        {parsed.text}
-                      </Text>
-
-                      {parsed.photoUrl && (
-                        <View
-                          style={{
-                            marginTop: 12,
-                            borderRadius: 14,
-                            overflow: 'hidden',
-                            borderWidth: 1,
-                            borderColor: colors.border,
-                          }}
-                        >
-                          <Image
-                            source={{ uri: parsed.photoUrl }}
-                            style={{ width: '100%', height: 200 }}
-                            resizeMode="cover"
-                          />
-                        </View>
-                      )}
-
-                      <View
-                        style={{
-                          marginTop: 14,
-                          paddingTop: 10,
-                          borderTopWidth: 1,
-                          borderTopColor: colors.border,
-                        }}
-                      >
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            justifyContent: 'space-between',
-                            gap: 6,
-                            marginBottom: 10,
-                          }}
-                        >
-                          {REACTION_EMOJIS.map((emoji) => {
-                            const active = (selectedReactionDraft ?? extra?.reaction) === emoji;
-                            return (
-                              <TouchableOpacity
-                                key={emoji}
-                                onPress={() => {
-                                  setSelectedReactionDraft(emoji);
-                                  if (Platform.OS !== 'web') Vibration.vibrate(15);
-                                }}
-                                style={{
-                                  flex: 1,
-                                  paddingVertical: 6,
-                                  borderRadius: 10,
-                                  alignItems: 'center',
-                                  backgroundColor: active
-                                    ? `${primaryColor}22`
-                                    : colors.surfaceAlt,
-                                  borderWidth: 1,
-                                  borderColor: active ? primaryColor : colors.border,
-                                }}
-                              >
-                                <Text style={{ fontSize: 17 }}>{emoji}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TextInput
-                            value={letterReplyInput}
-                            onChangeText={setLetterReplyInput}
-                            onFocus={() =>
-                              setTimeout(
-                                () =>
-                                  selectedLetterScrollRef.current?.scrollToEnd({ animated: true }),
-                                180,
-                              )
-                            }
-                            placeholder="Pegar nota de agradecimiento..."
-                            placeholderTextColor={colors.textMuted}
-                            style={{
-                              flex: 1,
-                              backgroundColor: colors.surfaceAlt,
-                              borderRadius: 10,
-                              paddingHorizontal: 10,
-                              paddingVertical: 7,
-                              fontSize: 12,
-                              color: colors.text,
-                              borderWidth: 1,
-                              borderColor: colors.border,
-                            }}
-                            maxLength={160}
-                          />
-                          <TouchableOpacity
-                            onPress={async () => {
-                              const finalReaction = selectedReactionDraft || extra?.reaction;
-                              await onSaveReaction(finalReaction || undefined, letterReplyInput);
-                              onClose();
-                              if (Platform.OS !== 'web') Vibration.vibrate(25);
-                            }}
-                            style={{
-                              backgroundColor: selectedLetter?.theme_color || primaryColor,
-                              paddingHorizontal: 13,
-                              paddingVertical: 8,
-                              borderRadius: 10,
-                            }}
-                          >
-                            <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 11.5 }}>
-                              Pegar
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    </>
-                  );
-                })()}
-              </ScrollView>
-
-              <View style={styles.letterModalFooter}>
-                <Text style={[styles.letterAuthorText, { color: colors.textMuted }]}>
-                  Con amor, {resolveLetterPersonName(selectedLetter?.sender)}
-                </Text>
-                <PressableScale
-                  onPress={onClose}
-                  style={[
-                    styles.letterCloseBtn,
-                    { backgroundColor: selectedLetter?.theme_color || primaryColor },
-                  ]}
-                  scaleTo={0.94}
-                >
-                  <Text style={styles.letterCloseBtnText}>Guardar en Sobre</Text>
-                </PressableScale>
-              </View>
-            </View>
-          </Animated.View>
-        </KeyboardAvoidingView>
-      </Modal>
+            <PrimaryButton
+              variant="secondary"
+              size="sm"
+              label="Guardar en Sobre"
+              onPress={onClose}
+            />
+          </View>
+        </View>
+      </BottomSheet>
     );
   },
 );
+
+const localStyles = StyleSheet.create({
+  wrap: {
+    position: 'relative',
+    gap: SPACE[3],
+  },
+  paperCard: {
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderLeftWidth: 3.5,
+    padding: SPACE[4],
+    gap: SPACE[3],
+  },
+  letterFullContent: {
+    fontSize: 18,
+    lineHeight: 27,
+  },
+  photoWrap: {
+    borderRadius: RADII.sm,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  photo: {
+    width: '100%',
+    height: 200,
+  },
+  reactionSection: {
+    paddingTop: SPACE[3],
+    borderTopWidth: 1,
+    gap: SPACE[2],
+  },
+  reactionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: SPACE[2],
+  },
+  reactionBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADII.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  reactionEmoji: {
+    fontSize: 18,
+  },
+  replyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE[2],
+    marginTop: SPACE[1],
+  },
+  replyInput: {
+    flex: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACE[3],
+    paddingVertical: 10,
+    fontSize: 13,
+    fontFamily: FONT_FAMILY.sans,
+    borderWidth: 1,
+    minHeight: 44,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: SPACE[2],
+  },
+  authorBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+});
