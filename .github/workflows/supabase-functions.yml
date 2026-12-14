@@ -5,6 +5,7 @@ on:
     branches: [main, master]
     paths:
       - 'supabase/functions/**'
+      - '.github/workflows/supabase-functions.yml'
   workflow_dispatch:
 
 permissions:
@@ -22,7 +23,9 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: v2.20.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Deploy daily-push
         env:
